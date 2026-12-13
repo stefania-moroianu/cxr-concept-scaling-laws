@@ -1,0 +1,84 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: repo guard over the pushed commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the range check reads every pushed commit
+      # The private tokens (usernames, accounts, site names) live in the GUARD_TOKENS secret, one
+      # per line. Without it (forks, or before it is set) the guard skips the token rule.
+      - name: private guard tokens
+        env:
+          GUARD_TOKENS: ${{ secrets.GUARD_TOKENS }}
+        run: |
+          if [ -n "$GUARD_TOKENS" ]; then
+            umask 077
+            printf '%s\n' "$GUARD_TOKENS" > "$RUNNER_TEMP/guard_tokens.txt"
+            echo "CHEXSCALE_GUARD_TOKENS=$RUNNER_TEMP/guard_tokens.txt" >> "$GITHUB_ENV"
+          fi
+      # A missing or all-zero start (new branch), or one that is not an ancestor (force-push),
+      # makes the guard scan all history reachable from the end.
+      - name: guard the commit range
+        env:
+          EVENT: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python3 tests/structure/guard.py --range "$PR_BASE..$PR_HEAD"
+          else
+            python3 tests/structure/guard.py --range "$PUSH_BEFORE..$PUSH_AFTER"
+          fi
+
+  check:
+    name: make check (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: private guard tokens
+        env:
+          GUARD_TOKENS: ${{ secrets.GUARD_TOKENS }}
+        run: |
+          if [ -n "$GUARD_TOKENS" ]; then
+            umask 077
+            printf '%s\n' "$GUARD_TOKENS" > "$RUNNER_TEMP/guard_tokens.txt"
+            echo "CHEXSCALE_GUARD_TOKENS=$RUNNER_TEMP/guard_tokens.txt" >> "$GITHUB_ENV"
+          fi
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.17"
+          python-version: ${{ matrix.python }}
+      - run: make setup-analysis
+      - run: make check
+
+  floor:
+    name: oldest supported dependencies (Python 3.12)
+    runs-on: ubuntu-latest
+    env:
+      UV_RESOLUTION: lowest-direct  # every uv command in this job resolves to the declared floors
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.17"
+          python-version: "3.12"
+      - run: uv lock
+      - run: make setup-analysis
+      - run: make test

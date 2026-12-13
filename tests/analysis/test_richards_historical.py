@@ -1,0 +1,160 @@
+"""The Richards fit against the historical fits in the research-artifacts dataset.
+
+List the dataset's artifacts in locations.yaml (template: locations.example.yaml) and run
+`make test T="-m release"`. `chexscale fit` refits every concept and format from the released
+observations, and its outputs are compared with the December fit (same algorithm) and the
+October 30 fit behind the paper's figures.
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from chexscale import cli
+from chexscale.analysis.scaling.models import richards as R
+from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
+from chexscale.core.io import read_csv
+from tests.conftest import LOCATIONS
+
+pytestmark = pytest.mark.release
+
+FORMATS = ("impression", "keyword")
+LABELS = (0, 4, 3, 2, 26, 15, 21, 18, 6, 13)  # the order the historical config lists them
+OCT30_STATUS = {"in_range": "within_support", "extrapolated_high": "extrapolated_above_support"}
+
+# The December fit is the same algorithm: on Linux the refit equals it exactly, and other
+# platforms differ by ~1e-13. TOL leaves room for that and nothing else.
+TOL = 1e-9
+# The October 30 fit used other starts and tolerances. k and nu are weakly determined: the fits
+# differ by up to 1.5e-5 (k) and 2.9e-5 (nu) relative, the curves by 5.9e-7, the objectives by
+# 2.4e-11 relative and r2 by 8.4e-8.
+OCT30_CURVE_ATOL = 1e-6
+OCT30_PARAM_RTOL = 1e-4
+OCT30_OBJECTIVE_RTOL = 1e-9
+OCT30_SUMMARY_ATOL = 1e-7
+
+
+def flags(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def params(row: pd.Series) -> dict[str, float]:
+    return {p: float(row[p]) for p in R.PARAMS}
+
+
+def curve_diff(a: dict[str, float], b: dict[str, float], support: tuple[float, float]) -> float:
+    grid = np.linspace(*support, 400)
+    return float(np.max(np.abs(R.curve(grid, **a) - R.curve(grid, **b))))
+
+
+@pytest.fixture(scope="module")
+def december(artifact) -> pd.DataFrame:
+    path = artifact("richards_pooled_dec06") / "fit/parameters_landmarks.csv"
+    return read_csv(path).set_index(["format", "label_idx"])
+
+
+@pytest.fixture(scope="module")
+def fits(artifact, december, tmp_path_factory) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """`chexscale fit` outputs (parameters, predictions), with the historical label index."""
+    artifact("observations")  # skips unless listed
+    out = tmp_path_factory.mktemp("fits")
+    assert cli.main(["fit", "--locations", str(LOCATIONS), "--out", str(out)]) == 0
+    keys = december.reset_index()
+    label = dict(zip(keys["label_key"].str.lower(), keys["label_idx"], strict=True))
+    parameters = RICHARDS_PARAMETERS.validate(read_csv(out / "parameters.csv"))
+    predictions = PREDICTIONS.validate(read_csv(out / "predictions.csv"))
+    parameters["label_idx"] = parameters["concept"].map(label)
+    predictions["label_idx"] = predictions["concept"].map(label)
+    fitted = set(zip(parameters["format"], parameters["label_idx"], strict=True))
+    assert fitted == {(fmt, lab) for fmt in FORMATS for lab in LABELS}
+    return parameters.set_index(["format", "label_idx"]), predictions
+
+
+@pytest.fixture(scope="module")
+def oct30(artifact) -> pd.DataFrame:
+    path = artifact("richards_pooled_oct30") / "richards_fit_results.csv"
+    return read_csv(path).set_index(["fit_set", "label_idx"])
+
+
+def test_default_settings_are_the_historical_config(artifact) -> None:
+    path = artifact("richards_configs_dec06") / "config_pooled_fresh.json"
+    cfg = json.loads(path.read_text())
+    s = R.Settings()
+    b, o, ms, d = cfg["model"]["bounds"], cfg["optimizer"], cfg["multistart"], cfg["diagnostics"]
+    assert [list(s.H), list(s.k), list(s.nu)] == [b["H"], b["k"], b["nu"]]
+    assert s.x0_pad_decades == b["x0_pad_decades"]
+    assert s.delta == cfg["objective"]["delta"]
+    opt = s.optimizer
+    assert [opt.method, opt.x_scale, opt.ftol, opt.xtol, opt.gtol, opt.max_nfev] == [
+        o["method"], o["x_scale"], o["ftol"], o["xtol"], o["gtol"], o["max_nfev"]
+    ]  # fmt: skip
+    assert len(s.grids) == 2
+    for grid, name in zip(s.grids, ("primary", "check"), strict=True):
+        g = ms[name]
+        assert [list(grid.H), list(grid.x0_quantiles), list(grid.k), list(grid.nu)] == [
+            g["H_quantile"], g["x0_quantiles"], g["k"], g["nu"]
+        ]  # fmt: skip
+    assert [s.start_margin, s.tie_rtol] == [ms["start_margin"], ms["tie_rtol"]]
+    assert [s.bound_rtol, s.reconstruction_tol] == [d["bound_rtol"], d["reconstruction_tol"]]
+    assert cfg["formats"] == list(FORMATS)
+    assert [lab["idx"] for lab in cfg["labels"]] == list(LABELS)
+
+
+@pytest.mark.parametrize("label", LABELS)
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_fit_reproduces_the_december_fit(fits, december, fmt, label) -> None:
+    f = fits[0].loc[(fmt, label)]
+    ref = december.loc[(fmt, label)]
+    got, want = params(f), params(ref)
+    assert f["n_obs"] == ref["n_obs"]
+    assert curve_diff(got, want, (f["x_min"], f["x_max"])) <= TOL
+    for p in R.PARAMS:
+        assert got[p] == pytest.approx(want[p], rel=TOL)
+    assert f["objective"] == pytest.approx(ref["huber_objective"], rel=TOL)
+    assert f["rmse"] == pytest.approx(ref["rmse"], abs=TOL)
+    assert f["r2"] == pytest.approx(ref["r2"], abs=TOL)
+    assert flags(f["bound_flags"]) == flags(ref["bound_flags"])
+    mu = R.value_at_inflection(got["H"], got["nu"])
+    assert mu == pytest.approx(ref["mu_at_inflection"], abs=TOL)
+    slope = R.max_slope_per_decade(got["H"], got["k"], got["nu"])
+    assert slope == pytest.approx(ref["max_slope_per_decade"], rel=TOL)
+    assert f["selected_start"] == ref["selected_start_index"]
+    assert f["n_valid_starts"] == ref["n_valid_starts"]
+    # where the curve reaches the real-image AUROC
+    assert f["reference"] == ref["real_reference_auroc"]
+    assert f["crossing_status"] == ref["crossing_status"]
+    assert f["x_cross"] == pytest.approx(ref["x_cross"], rel=TOL, nan_ok=True)
+
+
+def test_predictions_reproduce_the_december_fit(fits, artifact) -> None:
+    pred = read_csv(artifact("richards_pooled_dec06") / "fit/observation_predictions.csv")
+    got = fits[1]
+    assert len(got) == len(pred)
+    for (fmt, label), d in got.groupby(["format", "label_idx"]):
+        p = pred[(pred["format"] == fmt) & (pred["label_idx"] == label)]
+        assert list(p["checkpoint_id"]) == list(d["checkpoint_id"])
+        np.testing.assert_allclose(d["fitted"], p["auroc_fitted"], rtol=0, atol=TOL)
+
+
+@pytest.mark.parametrize("label", LABELS)
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_fit_matches_the_oct30_fit(fits, oct30, fmt, label) -> None:
+    f = fits[0].loc[(fmt, label)]
+    ref = oct30.loc[(f"{fmt}_full", label)]
+    got, want = params(f), params(ref)
+    assert f["n_obs"] == ref["n_obs"]
+    assert (f["x_min"], f["x_max"]) == pytest.approx((ref["x_min"], ref["x_max"]), abs=1e-12)
+    assert curve_diff(got, want, (f["x_min"], f["x_max"])) <= OCT30_CURVE_ATOL
+    for p in R.PARAMS:
+        assert got[p] == pytest.approx(want[p], rel=OCT30_PARAM_RTOL)
+    assert f["objective"] == pytest.approx(ref["robust_cost"], rel=OCT30_OBJECTIVE_RTOL)
+    assert f["rmse"] == pytest.approx(ref["rmse"], abs=OCT30_SUMMARY_ATOL)
+    assert f["r2"] == pytest.approx(ref["r2"], abs=OCT30_SUMMARY_ATOL)
+    assert flags(f["bound_flags"]) == flags(ref["bound_flags"])
+    assert f["reference"] == pytest.approx(ref["q_real"], abs=1e-12)
+    assert f["crossing_status"] == OCT30_STATUS[ref["threshold_status"]]
+    assert f["x_cross"] == pytest.approx(ref["x_real"], rel=OCT30_PARAM_RTOL, nan_ok=True)
