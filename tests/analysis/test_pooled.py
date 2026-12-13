@@ -21,9 +21,13 @@ RUNS = {"impression": "imp_k{:02d}", "keyword": "kw_k{:02d}"}
 PANEL = {"metric": "auroc_panel", "encoder": "panel", "group": "all"}
 
 
+def noise(i: int) -> float:
+    """Fixed noise in [-0.008, 0.008]: no random generator, so the study never changes."""
+    return 0.008 * ((37 * i) % 101 - 50) / 50
+
+
 def study() -> tuple[pd.DataFrame, pd.DataFrame]:
     """Checkpoint observations and exposure: 4 rungs x 8 checkpoints per format and concept."""
-    rng = np.random.default_rng(20261213)
     obs, exposure = [], []
     for fmt, run in RUNS.items():
         for rung in range(4):
@@ -32,7 +36,7 @@ def study() -> tuple[pd.DataFrame, pd.DataFrame]:
                 for c, (concept, p) in enumerate(TRUE.items()):
                     U = 300 * 3**rung // (c + 1)
                     P = round(U * epoch)
-                    value = R.curve_at_exposure(np.array([P]), **p)[0] + rng.normal(0, 0.005)
+                    value = R.curve_at_exposure(np.array([P]), **p)[0] + noise(len(obs))
                     exposure.append(
                         {"checkpoint_id": cid, "concept": concept, "format": fmt}
                         | {"rung": rung, "step": 100 * 2**j, "U": U, "epoch": epoch, "P": P}
@@ -72,6 +76,51 @@ def test_curves_are_recovered(fitted) -> None:
         got = R.curve(grid, **{p: getattr(row, p) for p in R.PARAMS})
         np.testing.assert_allclose(got, R.curve(grid, **TRUE[row.concept]), atol=0.02)
         assert row.rmse < 0.01
+
+
+# The fit of study(), pinned so that CI notices any change in the fitted numbers. Change these
+# only when the fitting procedure changes on purpose, never to make a test pass. The oldest and
+# newest supported numpy and scipy agree to 5e-15; the tolerance is the release tests' 1e-9.
+PINNED = {
+    ("impression", "cardiomegaly"): {
+        "H": 0.9047738111217367,
+        "k": 2.8885180855267993,
+        "x0": 3.802312824446734,
+        "nu": 0.653861206536381,
+        "objective": 0.00034122833489817913,
+        "x_cross": 4.185193873719031,
+    },
+    ("impression", "edema"): {
+        "H": 0.7912463464815876,
+        "k": 2.20237342571879,
+        "x0": 3.591388820732256,
+        "nu": 2.2520323296227818,
+        "objective": 0.00032804767411518987,
+    },
+    ("keyword", "cardiomegaly"): {
+        "H": 0.8976458855970042,
+        "k": 3.1019414452400333,
+        "x0": 3.798390608636606,
+        "nu": 0.7299480984768559,
+        "objective": 0.00032384831062458764,
+        "x_cross": 4.173003252067657,
+    },
+    ("keyword", "edema"): {
+        "H": 0.8001204044175069,
+        "k": 2.080355417499737,
+        "x0": 3.621262818066522,
+        "nu": 2.099478644759019,
+        "objective": 0.0003281351506310404,
+    },
+}
+
+
+def test_fit_matches_the_pinned_values(fitted) -> None:
+    parameters, _ = fitted
+    assert set(zip(parameters["format"], parameters["concept"], strict=True)) == set(PINNED)
+    for row in parameters.itertuples():
+        for name, want in PINNED[row.format, row.concept].items():
+            assert getattr(row, name) == pytest.approx(want, rel=1e-9, abs=0), name
 
 
 def test_predictions_are_the_curve_at_each_observation(fitted) -> None:
