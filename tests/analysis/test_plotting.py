@@ -69,17 +69,22 @@ def test_plot_inputs_are_the_fit(fitted, fmt: str) -> None:
         xs = np.linspace(r["x_min"], r["x_max"], plotting.CURVE_POINTS)
         np.testing.assert_array_equal(p.fit[0], 10**xs)
         np.testing.assert_array_equal(p.fit[1], richards.curve(xs, **q))
-        (below_P, below_y), (above_P, above_y) = p.extrapolated
-        assert (below_P[0], below_P[-1]) == (10**1.0, 10 ** r["x_min"])
-        assert (above_P[0], above_P[-1]) == (10 ** r["x_max"], 10**6.0)
-        np.testing.assert_array_equal(below_y, richards.curve(np.log10(below_P), **q))
-        np.testing.assert_allclose(above_y, richards.curve(np.log10(above_P), **q), rtol=1e-12)
-        x0 = r["x0"]
+        # The dotted extensions run from each axis edge to the fitted support. Rebuild each one
+        # as it is drawn: 10**x over an array and 10**x of one number can differ in the last bit
+        # on some CPUs, and so can log10(10**x) and x.
+        lo, hi = RECIPE.xlim_log10
+        spans = ((lo, r["x_min"]), (r["x_max"], hi))
+        edges = [np.linspace(a, b, plotting.EDGE_POINTS) for a, b in spans]
+        assert len(p.extrapolated) == 2
+        for (P, y), e in zip(p.extrapolated, edges, strict=True):
+            np.testing.assert_array_equal(P, 10**e)
+            np.testing.assert_array_equal(y, richards.curve(e, **q))
+        x0 = float(r["x0"])  # as drawn: a Python float
         assert p.inflection == (10**x0, richards.curve(np.array([x0]), **q)[0])
         assert p.note == f"$R^2$ {r['r2']:.2f} · RMSE {r['rmse']:.3f}"
 
     cardiomegaly, edema = shown
-    x_cross = row(parameters, "cardiomegaly", fmt)["x_cross"]
+    x_cross = float(row(parameters, "cardiomegaly", fmt)["x_cross"])
     assert cardiomegaly.crossing == (10**x_cross, 0.8)
     assert cardiomegaly.reference == (0.8, 0.78, 0.82)
     assert edema.crossing is None  # no reference for edema
