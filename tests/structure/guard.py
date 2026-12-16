@@ -48,7 +48,7 @@ MODES = ("repo", "dataset")
 # Paths listed here with their sha256 (`sha256sum` format: "<sha256>  <path>") may be committed
 # although their type is blocked. A changed file must be listed again.
 ALLOWED_FILES = Path(__file__).with_name("allowed_files.txt")
-SIZE_LIMIT = 1_000_000  # bytes; a per-rung ID list can fall just under 1 MiB
+SIZE_LIMIT = 1_000_000  # bytes
 MAX_TABLE_ROWS = 5_000  # aggregate tables stay far below this; per-image tables do not
 
 BLOCKED_TYPES = {

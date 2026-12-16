@@ -26,13 +26,12 @@ FORMATS = ("impression", "keyword")
 LABELS = (0, 4, 3, 2, 26, 15, 21, 18, 6, 13)  # the order the historical config lists them
 OCT30_STATUS = {"in_range": "within_support", "extrapolated_high": "extrapolated_above_support"}
 
-# The December fit is the same algorithm, so the refit differs from it only by rounding: on the
-# Linux machine that made it, the refit equals it exactly. Another libm or LAPACK makes the
-# optimizer stop at a slightly different point where the minimum is flat. Changing one last bit
-# in the curve, its Jacobian or the starts moves k and nu of seven curves by up to 4.3e-7
-# relative and the curves by up to 9.7e-9. The objectives agree within 1.9e-13 relative, and no
-# selected start, bound flag or crossing status changes. The tolerances leave ~10x room above
-# that.
+# The December fit is the same algorithm, so the refit differs from it only by rounding: another
+# libm or LAPACK makes the optimizer stop at a slightly different point where the minimum is flat.
+# Changing one last bit in the curve, its Jacobian or the starts moves k and nu of seven curves by
+# up to 4.3e-7 relative and the curves by up to 9.7e-9. The objectives agree within 1.9e-13
+# relative, and no selected start, bound flag or crossing status changes. The tolerances leave
+# ~10x room above that.
 DEC_CURVE_ATOL = 1e-7  # fitted curves and predictions
 DEC_PARAM_RTOL = 1e-5  # parameters and the values derived from them
 DEC_OBJECTIVE_RTOL = 1e-10
@@ -68,7 +67,7 @@ def december(artifact) -> pd.DataFrame:
 @pytest.fixture(scope="module")
 def fits(artifact, december, tmp_path_factory) -> tuple[pd.DataFrame, pd.DataFrame]:
     """`chexscale fit` outputs (parameters, predictions), with the historical label index."""
-    artifact("observations")  # skips unless listed
+    artifact("observations")  # fails unless listed
     out = tmp_path_factory.mktemp("fits")
     assert cli.main(["fit", "--locations", str(LOCATIONS), "--out", str(out)]) == 0
     keys = december.reset_index()

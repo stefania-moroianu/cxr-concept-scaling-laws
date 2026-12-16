@@ -9,7 +9,7 @@ export UV_PROJECT_ENVIRONMENT := $(VENV)
 RUN  := $(UV) run --locked
 # Where `make download` puts the research-artifacts dataset; locations.example.yaml expects it here.
 DATA ?= $(HOME)/data/cxr-concept-scaling-research-artifacts
-# The dataset revision the release tests were verified against; update it after each upload.
+# The dataset revision the release tests were verified against.
 REVISION ?= e0c602b3329e65f26cfea8165049e25223bf832e
 
 help:            ## list targets

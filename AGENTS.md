@@ -4,8 +4,6 @@ chexscale is the code for "Concept-Level Scaling Laws for Medical Text-to-Image 
 (MIDL 2027). It measures and fits how well an SD3.5 model fine-tuned on chest radiographs renders
 each radiographic concept as training exposure grows.
 
-Only the components listed below exist so far.
-
 ## Where things are
 - `src/chexscale/core/`: contracts for the tables passed between stages (`artifacts.py`), artifact
   locations (`locations.py`), exact CSV reading and checksums (`io.py`).
@@ -68,6 +66,5 @@ but does not replace care. Never bypass it (`--no-verify`, allow-list entries, w
 without the maintainer.
 
 ## Environments
-Only the CPU analysis environment exists so far. Do not install torch or other GPU stacks into it.
-`make setup-analysis`, `make lock` and `make download` need internet; on a cluster, run them on a
-login node.
+Do not install torch or other GPU stacks into the CPU analysis environment. `make setup-analysis`,
+`make lock` and `make download` need internet.

@@ -159,8 +159,8 @@ class Grid:
 class Settings:
     """Fit settings.
 
-    The defaults are the December replication's (config_pooled_fresh.json), which reproduces each
-    curve of the October 30 fit behind the paper's figures to within 1e-6.
+    The defaults are `richards_configs_dec06/config_pooled_fresh.json`; they reproduce each curve
+    of `richards_pooled_oct30`, the fit behind the paper's figures, to within 1e-6.
     """
 
     H: tuple[float, float] = (0.5001, 1.0)

@@ -17,7 +17,7 @@ jobs:
         with:
           fetch-depth: 0  # the range check reads every pushed commit
       # The private tokens (usernames, accounts, site names) live in the GUARD_TOKENS secret, one
-      # per line. Without it (forks, or before it is set) the guard skips the token rule.
+      # per line. Without it (e.g. on forks) the guard skips the token rule.
       - name: private guard tokens
         env:
           GUARD_TOKENS: ${{ secrets.GUARD_TOKENS }}

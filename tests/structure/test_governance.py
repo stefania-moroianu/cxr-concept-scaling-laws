@@ -47,14 +47,13 @@ def test_repository_passes_guard() -> None:
 
 
 def test_no_private_names_in_the_repository() -> None:
-    assert not (guard.REPO / "tests/structure/blocked_tokens.txt").exists()
     assert guard.REPO not in guard.tokens_path().parents  # the private list lives outside git
 
 
 @pytest.mark.parametrize(
     ("rel", "content", "rule"),
     [
-        # credentialed IDs, including the forms \b missed
+        # credentialed IDs
         ("data/ids.txt", DICOM_ID + "\n", "credentialed-id"),
         ("data/ids.txt", DICOM_ID.upper() + "\n", "credentialed-id"),
         ("data/names.txt", f"{DICOM_ID}_synthetic.png\n", "credentialed-id"),

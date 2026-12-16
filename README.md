@@ -1,8 +1,7 @@
 # cxr-concept-scaling-laws
 Codebase For "Concept-Level Scaling Laws For Medical Text-to-Image Generative Models"
 
-> **Status: under construction.** The pooled Richards fits can be reproduced as described below;
-> the other components are still being ported from the authors' research repository.
+> **Status: under construction.** Only the pooled Richards fits below can be reproduced so far.
 
 ## Development
 

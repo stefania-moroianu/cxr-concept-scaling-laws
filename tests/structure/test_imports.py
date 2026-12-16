@@ -1,9 +1,8 @@
 """Import boundary: CPU modules never import GPU stacks or the GPU-side chexscale modules.
 
-The shallow tier installs only the CPU analysis environment, so `core`, `metrics`, `evaluation`,
-`observations` and `analysis` must import without torch. The check follows indirect chains
-(a CPU module importing a module that imports torch) and applies itself to each new CPU module
-as it is added; there is no list of modules to keep up to date.
+The CPU analysis environment has no torch, so `core`, `metrics`, `evaluation`, `observations`
+and `analysis` must import without it. The check follows indirect chains (a CPU module importing
+a module that imports torch) and covers new CPU modules as they are added.
 """
 
 from __future__ import annotations

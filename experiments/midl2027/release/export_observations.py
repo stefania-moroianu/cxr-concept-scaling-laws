@@ -49,7 +49,7 @@ from chexscale.core.artifacts import (
 from chexscale.core.io import read_csv
 from chexscale.observations import KEY, aggregate
 
-# Training run of each rung, as named in the checkpoint catalog.
+# Training run of each rung.
 RUNS = {"impression": "ladder_b128_k{:02d}", "keyword": "ladder_b128_lp_k{:02d}"}
 PANEL = {"metric": "auroc_panel", "encoder": "panel", "group": "all"}
 EXPOSURE_COLUMNS = {"U_i": "U", "P_i": "P"}
