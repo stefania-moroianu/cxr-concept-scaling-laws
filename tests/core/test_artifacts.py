@@ -85,6 +85,8 @@ def parameters_table() -> pd.DataFrame:
             "selected_start": [17, 3],
             "n_valid_starts": [136, 135],
             "reference": [0.86, np.nan],
+            "reference_ci_lo": [0.83, np.nan],
+            "reference_ci_hi": [0.89, np.nan],
             "crossing_status": ["within_support", "reference_unavailable"],
             "x_cross": [5.2, np.nan],
         }
@@ -94,7 +96,8 @@ def parameters_table() -> pd.DataFrame:
 def predictions_table() -> pd.DataFrame:
     return pd.DataFrame(
         {"format": "impression", "concept": "cardiomegaly"}
-        | {"checkpoint_id": ["k00/step_94", "k01/step_94"], "P": [250, 0]}
+        | {"checkpoint_id": ["k00/step_94", "k01/step_94"], "rung": [0, 1], "U": [2000, 1000]}
+        | {"P": [250, 0]}
         | {"value": [0.6, 1 / 3], "fitted": [0.58, 0.5]}
     )
 

@@ -10,26 +10,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
+from chexscale.core.io import read_yaml
 
 
 class LocationError(LookupError):
     """An artifact ID has no usable location."""
-
-
-class _UniqueKeys(yaml.SafeLoader):
-    """A YAML loader that refuses repeated keys instead of keeping the last."""
-
-
-def _mapping(loader: _UniqueKeys, node: yaml.MappingNode, deep: bool = False) -> dict:
-    keys = [loader.construct_object(k, deep=deep) for k, _ in node.value]
-    repeated = sorted({str(k) for k in keys if keys.count(k) > 1})
-    if repeated:
-        raise LocationError(f"repeated artifact ID(s) {repeated}")
-    return loader.construct_mapping(node, deep)
-
-
-_UniqueKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
 
 
 @dataclass(frozen=True)
@@ -54,9 +39,9 @@ def load(path: str | Path) -> Locations:
     if not source.is_file():
         raise LocationError(f"location file {source} does not exist")
     try:
-        entries = yaml.load(source.read_text(), Loader=_UniqueKeys) or {}
-    except LocationError as e:
-        raise LocationError(f"{source}: {e}") from None
+        entries = read_yaml(source) or {}
+    except ValueError as e:
+        raise LocationError(str(e)) from None
     if not isinstance(entries, dict) or not all(
         isinstance(k, str) and isinstance(v, str) and v for k, v in entries.items()
     ):

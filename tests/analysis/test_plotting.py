@@ -1,0 +1,299 @@
+"""Figures from a saved fit: the plot inputs and the drawn artists, never pixels."""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from chexscale.analysis import plotting
+from chexscale.analysis.plotting import Recipe
+from chexscale.analysis.scaling import pooled
+from chexscale.analysis.scaling.models import richards
+from tests.analysis.test_pooled import reference, study
+
+REPO = Path(__file__).resolve().parents[2]
+RECIPE = Recipe(
+    name="figure_a",
+    model="richards_pooled",
+    format="impression",
+    title="Synthetic study",
+    panels={"cardiomegaly": "Cardiomegaly", "edema": "Edema"},
+    n_train_images=1200,
+    columns=3,  # two panels in three columns: the third axes is hidden
+    size_in=(9.0, 3.5),
+    xlim_log10=(1.0, 6.0),
+    ylim=(0.25, 1.0),
+    font_pt=10,
+    large_font_pt=11,
+    dpi=50,
+)
+
+
+@pytest.fixture(scope="module")
+def fitted() -> tuple[pd.DataFrame, pd.DataFrame]:
+    return pooled.fit(*study(), reference())
+
+
+@pytest.fixture(scope="module")
+def shown(fitted) -> list[plotting.Panel]:
+    return plotting.panels(*fitted, RECIPE)
+
+
+@pytest.fixture(scope="module")
+def figure(shown):
+    return plotting.draw(shown, RECIPE)
+
+
+def row(parameters: pd.DataFrame, concept: str, fmt: str = "impression") -> pd.Series:
+    return parameters[(parameters["format"] == fmt) & (parameters["concept"] == concept)].iloc[0]
+
+
+@pytest.mark.parametrize("fmt", ["impression", "keyword"])
+def test_plot_inputs_are_the_fit(fitted, fmt: str) -> None:
+    parameters, predictions = fitted
+    shown = plotting.panels(parameters, predictions, dataclasses.replace(RECIPE, format=fmt))
+    assert [p.title for p in shown] == ["Cardiomegaly (prev. 25.0%)", "Edema (prev. 12.5%)"]
+    for p in shown:
+        r = row(parameters, p.concept, fmt)
+        d = predictions[(predictions["format"] == fmt) & (predictions["concept"] == p.concept)]
+        np.testing.assert_array_equal(p.P, d["P"])
+        np.testing.assert_array_equal(p.auroc, d["value"])
+        np.testing.assert_array_equal(p.rung, d["rung"])
+
+        q = {name: r[name] for name in richards.PARAMS}
+        xs = np.linspace(r["x_min"], r["x_max"], plotting.CURVE_POINTS)
+        np.testing.assert_array_equal(p.fit[0], 10**xs)
+        np.testing.assert_array_equal(p.fit[1], richards.curve(xs, **q))
+        (below_P, below_y), (above_P, above_y) = p.extrapolated
+        assert (below_P[0], below_P[-1]) == (10**1.0, 10 ** r["x_min"])
+        assert (above_P[0], above_P[-1]) == (10 ** r["x_max"], 10**6.0)
+        np.testing.assert_array_equal(below_y, richards.curve(np.log10(below_P), **q))
+        np.testing.assert_allclose(above_y, richards.curve(np.log10(above_P), **q), rtol=1e-12)
+        x0 = r["x0"]
+        assert p.inflection == (10**x0, richards.curve(np.array([x0]), **q)[0])
+        assert p.note == f"$R^2$ {r['r2']:.2f} · RMSE {r['rmse']:.3f}"
+
+    cardiomegaly, edema = shown
+    x_cross = row(parameters, "cardiomegaly", fmt)["x_cross"]
+    assert cardiomegaly.crossing == (10**x_cross, 0.8)
+    assert cardiomegaly.reference == (0.8, 0.78, 0.82)
+    assert edema.crossing is None  # no reference for edema
+    assert edema.reference is None
+
+
+def test_panels_follow_the_recipe_order(fitted) -> None:
+    recipe = dataclasses.replace(RECIPE, panels={"edema": "E", "cardiomegaly": "C"})
+    assert [p.concept for p in plotting.panels(*fitted, recipe)] == ["edema", "cardiomegaly"]
+
+
+def test_markers_off_the_axes_or_doubtful_are_left_out(fitted) -> None:
+    parameters, predictions = fitted
+    parameters = parameters.copy()
+    parameters.loc[parameters["concept"] == "edema", "x0"] = 6.5  # right of the axes
+    is_cardiomegaly = parameters["concept"] == "cardiomegaly"
+    parameters.loc[is_cardiomegaly, "crossing_status"] = "within_support|reconstruction_mismatch"
+    cardiomegaly, edema = plotting.panels(parameters, predictions, RECIPE)
+    assert edema.inflection is None
+    assert cardiomegaly.crossing is None
+    assert cardiomegaly.reference == (0.8, 0.78, 0.82)  # the real AUROC is still drawn
+
+
+def test_an_inflection_below_the_axes_is_left_out(fitted) -> None:
+    parameters, predictions = fitted
+    parameters = parameters.copy()
+    is_edema = parameters["concept"] == "edema"
+    parameters.loc[is_edema, "H"] = 0.52  # the curve, inflection included, stays below 0.52
+    predictions = predictions.assign(value=predictions["value"].clip(lower=0.6))
+    recipe = dataclasses.replace(RECIPE, ylim=(0.55, 1.0))
+    _, edema = plotting.panels(parameters, predictions, recipe)
+    assert recipe.xlim_log10[0] <= row(parameters, "edema")["x0"] <= recipe.xlim_log10[1]
+    assert edema.inflection is None
+
+
+def test_a_reference_off_the_axes_is_refused(fitted) -> None:
+    parameters, predictions = fitted
+    parameters = parameters.copy()
+    columns = ["reference", "reference_ci_lo", "reference_ci_hi"]
+    parameters.loc[parameters["concept"] == "cardiomegaly", columns] = [0.2, 0.18, 0.22]
+    with pytest.raises(ValueError, match=r"impression/cardiomegaly: the reference 0\.2 is outside"):
+        plotting.panels(parameters, predictions, RECIPE)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"panels": {"lung_collapse": "Lung collapse"}}, "impression/lung_collapse: not in the"),
+        ({"xlim_log10": (2.0, 6.0)}, r"impression/cardiomegaly: 1 checkpoint\(s\) outside the"),
+        ({"ylim": (0.5, 1.0)}, r"impression/cardiomegaly: \d+ checkpoint\(s\) outside the"),
+    ],
+)
+def test_panels_refuse_what_they_cannot_show(fitted, change: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        plotting.panels(*fitted, dataclasses.replace(RECIPE, **change))
+
+
+def test_rungs_need_a_share_and_one_full_set_count(fitted) -> None:
+    parameters, predictions = fitted
+    bad = predictions.assign(rung=predictions["rung"].replace({3: 11}))
+    with pytest.raises(ValueError, match=r"impression/cardiomegaly: rung\(s\) \[11\]"):
+        plotting.panels(parameters, bad, RECIPE)
+    shown = (predictions["format"] == "impression") & (predictions["concept"] == "cardiomegaly")
+    bad = predictions.copy()
+    bad.loc[predictions.index[shown & (predictions["rung"] == 0)][0], "U"] += 1
+    with pytest.raises(ValueError, match="one rung-0 count U, found 2"):
+        plotting.panels(parameters, bad, RECIPE)
+
+
+def by_gid(ax, gid: str) -> list:
+    return [a for a in ax.get_children() if a.get_gid() == gid]
+
+
+def test_drawn_artists_are_the_plot_inputs(figure, shown) -> None:
+    axes = {ax.get_gid(): ax for ax in figure.axes}
+    assert [ax.get_gid() for ax in figure.axes if ax.get_visible()] == [
+        "cardiomegaly",
+        "edema",
+        "colour_bar",
+    ]
+    for i, p in enumerate(shown):
+        ax = axes[p.concept]
+        assert ax.get_title() == p.title
+        assert ax.get_xscale() == "log"
+        np.testing.assert_allclose(ax.get_xlim(), (10.0, 1e6), rtol=1e-12)
+        assert ax.get_ylim() == (0.25, 1.0)
+        shown_labels = [t.get_text() for t in ax.get_yticklabels() if t.get_visible()]
+        assert bool(shown_labels) == (i == 0)  # AUROC values on the first column only
+
+        (points,) = by_gid(ax, "checkpoints")
+        np.testing.assert_array_equal(points.get_offsets(), np.column_stack([p.P, p.auroc]))
+        np.testing.assert_array_equal(points.get_array(), p.rung)
+        (fit,) = by_gid(ax, "fit")
+        np.testing.assert_array_equal(fit.get_xdata(), p.fit[0])
+        np.testing.assert_array_equal(fit.get_ydata(), p.fit[1])
+        lines = by_gid(ax, "extrapolated")
+        assert len(lines) == len(p.extrapolated) == 2
+        for line, (xs, ys) in zip(lines, p.extrapolated, strict=True):
+            np.testing.assert_array_equal(line.get_xdata(), xs)
+            np.testing.assert_array_equal(line.get_ydata(), ys)
+        (inflection,) = by_gid(ax, "inflection")
+        assert (inflection.get_xdata()[0], inflection.get_ydata()[0]) == p.inflection
+        (chance,) = by_gid(ax, "chance")
+        assert list(chance.get_ydata()) == [richards.FLOOR] * 2
+        (note,) = by_gid(ax, "note")
+        assert note.get_text() == p.note
+
+    cardiomegaly, edema = axes["cardiomegaly"], axes["edema"]
+    (crossing,) = by_gid(cardiomegaly, "crossing")
+    assert (crossing.get_xdata()[0], crossing.get_ydata()[0]) == shown[0].crossing
+    (line,) = by_gid(cardiomegaly, "reference")
+    assert list(line.get_ydata()) == [0.8, 0.8]
+    (ci,) = by_gid(cardiomegaly, "ci")
+    y = ci.get_patch_transform().transform(ci.get_path().vertices)[:, 1]  # data units
+    assert (y.min(), y.max()) == pytest.approx((0.78, 0.82), abs=1e-12)
+    assert not any(by_gid(edema, gid) for gid in ("crossing", "reference", "ci"))
+
+    bar = axes["colour_bar"]
+    assert [t.get_text() for t in bar.get_yticklabels()] == ["100%", "50%", "25%", "12.5%"]
+    assert bar.yaxis_inverted()  # rung 0 at the top
+    assert "1,200 real images" in bar.get_xlabel().replace("\n", " ")
+    assert figure.get_suptitle() == "Synthetic study"
+    (legend,) = figure.legends
+    assert tuple(t.get_text() for t in legend.get_texts()) == plotting.LEGEND
+
+
+def test_save_writes_a_png_and_a_pdf_that_repeats(figure, tmp_path: Path) -> None:
+    png, pdf = plotting.save(figure, RECIPE, tmp_path)
+    assert (png.name, pdf.name) == ("figure_a.png", "figure_a.pdf")
+    assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    first = pdf.read_bytes()
+    assert first[:5] == b"%PDF-"
+    assert b"/CreationDate" not in first  # the date would make every save differ
+    plotting.save(figure, RECIPE, tmp_path)
+    assert pdf.read_bytes() == first
+
+
+def test_save_does_not_log_font_embedding_noise(figure, tmp_path: Path, caplog) -> None:
+    fonttools = logging.getLogger("fontTools")
+    level = fonttools.level
+    with caplog.at_level(logging.WARNING):
+        plotting.save(figure, RECIPE, tmp_path)
+    assert [r.getMessage() for r in caplog.records if r.name.startswith("fontTools")] == []
+    assert fonttools.level == level  # restored for the rest of the process
+
+
+def test_the_paper_recipe_loads() -> None:
+    recipes = plotting.load_recipes(REPO / "experiments" / "midl2027" / "figures.yaml")
+    assert list(recipes) == ["figure_a"]
+    a = recipes["figure_a"]
+    assert (a.model, a.format, a.columns, a.n_train_images) == (
+        "richards_pooled",
+        "impression",
+        3,
+        384476,
+    )
+    assert list(a.panels) == [
+        "no_finding",
+        "simple_pleural_effusion",
+        "atelectasis",
+        "cardiomegaly",
+        "edema",
+        "simple_pneumothorax",
+        "pulmonary_congestion",
+        "pneumonia",
+        "emphysema",
+    ]
+    assert isinstance(a.size_in, tuple)
+
+
+GOOD = """\
+f:
+  model: richards_pooled
+  format: impression
+  title: T
+  panels: {cardiomegaly: Cardiomegaly}
+  n_train_images: 1200
+  columns: 1
+  size_in: [4, 3]
+  xlim_log10: [1, 6]
+  ylim: [0.25, 1.0]
+  font_pt: 10
+  large_font_pt: 11
+  dpi: 50
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (GOOD + "  colour: red\n", r"f: missing keys \[\], unknown keys \['colour'\]"),
+        (GOOD.replace("  dpi: 50\n", ""), r"f: missing keys \['dpi'\]"),
+        (GOOD + "  dpi: 60\n", r"figures\.yaml: repeated key\(s\) \['dpi'\]"),
+        (GOOD.replace("format: impression", "format: labels"), "f: format must be one of"),
+        (GOOD.replace("{cardiomegaly: Cardiomegaly}", "{}"), "f: panels must map"),
+        ("[]\n", "expected a mapping of figure name to recipe"),
+        (GOOD.replace("columns: 1", "columns: 0"), "f: columns must be a positive integer$"),
+        (GOOD.replace("columns: 1", "columns: '1'"), "f: columns must be a positive integer$"),
+        (GOOD.replace("dpi: 50", "dpi: true"), "f: dpi must be a positive integer$"),
+        (GOOD.replace("title: T", "title: ''"), "f: title must be a non-empty string$"),
+        (GOOD.replace("size_in: [4, 3]", "size_in: [4]"), "f: size_in must be two positive"),
+        (GOOD.replace("size_in: [4, 3]", "size_in: [4, -3]"), "f: size_in must be two positive"),
+        (GOOD.replace("ylim: [0.25, 1.0]", "ylim: [1.0, 0.25]"), "f: ylim must be two increasing"),
+        (GOOD.replace("xlim_log10: [1, 6]", "xlim_log10: [1, .nan]"), "xlim_log10 must be two"),
+        (
+            GOOD.replace("font_pt: 10", "font_pt: 0").replace("dpi: 50", "dpi: 5.0"),
+            r"f: dpi must be a positive integer; font_pt must be a positive number$",
+        ),
+    ],
+)
+def test_bad_recipes_are_refused(tmp_path: Path, text: str, message: str) -> None:
+    path = tmp_path / "figures.yaml"
+    path.write_text(GOOD)
+    assert plotting.load_recipes(path)["f"].panels == {"cardiomegaly": "Cardiomegaly"}
+    path.write_text(text)
+    with pytest.raises(ValueError, match=message):
+        plotting.load_recipes(path)

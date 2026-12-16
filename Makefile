@@ -48,4 +48,9 @@ fit:             ## fit the pooled Richards curves to the downloaded data; resul
 	$(if $(OUT),,$(error set OUT=<folder>))
 	$(RUN) chexscale fit --out "$(OUT)"
 
-.PHONY: help setup-analysis lock test lint format check hooks hf-login download fit
+plot:            ## draw the paper figures from the fit in FIT (written by make fit); files in OUT
+	$(if $(FIT),,$(error set FIT=<folder written by make fit>))
+	$(if $(OUT),,$(error set OUT=<folder>))
+	$(RUN) chexscale plot --fit "$(FIT)" --out "$(OUT)"
+
+.PHONY: help setup-analysis lock test lint format check hooks hf-login download fit plot

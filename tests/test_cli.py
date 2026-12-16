@@ -1,4 +1,4 @@
-"""The `chexscale fit` command, end to end on the synthetic study."""
+"""The `chexscale fit` and `chexscale plot` commands, end to end on the synthetic study."""
 
 from __future__ import annotations
 
@@ -14,10 +14,12 @@ import pytest
 import yaml
 
 from chexscale import cli
+from chexscale.analysis import plotting
 from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
 from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
 from chexscale.core.io import read_csv, sha256
+from tests.analysis.test_plotting import RECIPE
 from tests.analysis.test_pooled import reference, study
 
 
@@ -129,3 +131,113 @@ def test_git_commit_marks_changes_and_ignores_other_repos(tmp_path: Path) -> Non
     assert cli._git_commit(tmp_path) == commit + "+dirty"
     (tmp_path / "sub").mkdir()
     assert cli._git_commit(tmp_path / "sub") is None  # inside another repo, not its root
+
+
+@pytest.fixture
+def fitted(observations: Path, tmp_path: Path) -> Path:
+    assert run(tmp_path, tmp_path / "fits") == 0
+    return tmp_path / "fits"
+
+
+def write_recipes(path: Path, *recipes: plotting.Recipe) -> Path:
+    entries = {}
+    for r in recipes:
+        entry = dataclasses.asdict(r)
+        name = entry.pop("name")
+        entries[name] = {k: list(v) if isinstance(v, tuple) else v for k, v in entry.items()}
+    path.write_text(yaml.safe_dump(entries, sort_keys=False))
+    return path
+
+
+@pytest.fixture
+def recipes(tmp_path: Path) -> Path:
+    return write_recipes(tmp_path / "figures.yaml", RECIPE)
+
+
+def plot(fit: Path, out: Path, recipes: Path | None = None) -> int:
+    more = [] if recipes is None else ["--recipes", str(recipes)]
+    return cli.main(["plot", "--fit", str(fit), "--out", str(out), *more])
+
+
+def test_plot_writes_each_figure_with_its_record(
+    fitted: Path, recipes: Path, tmp_path: Path, capsys
+) -> None:
+    capsys.readouterr()
+    out = tmp_path / "figures"
+    assert plot(fitted, out, recipes) == 0
+    assert capsys.readouterr().out == f"wrote figure_a to {out}\n"
+    names = sorted(p.name for p in out.iterdir())
+    assert names == ["figure_a.json", "figure_a.pdf", "figure_a.png"]
+    assert not list(tmp_path.glob(".figures.*"))
+
+    record = json.loads((out / "figure_a.json").read_text())
+    assert record["figure"] == "figure_a"
+    assert record["recipe"] == json.loads(json.dumps(dataclasses.asdict(RECIPE)))
+    assert record["inputs"] == {"fit": {name: sha256(fitted / name) for name in cli.FIT_FILES}}
+    assert record["font"] == plotting.resolved_font(RECIPE)
+    assert record["code"] == {"chexscale": version("chexscale"), "git_commit": cli._git_commit()}
+    assert set(record["software"]) == {
+        "python",
+        "numpy",
+        "scipy",
+        "pandas",
+        "matplotlib",
+        "platform",
+    }
+
+
+def test_plot_errors_are_one_line_and_leave_no_output(
+    fitted: Path, recipes: Path, tmp_path: Path, capsys
+) -> None:
+    capsys.readouterr()
+    taken = tmp_path / "taken"
+    taken.mkdir()
+    (taken / "old.png").write_bytes(b"")
+    assert plot(fitted, taken, recipes) == 1
+    assert capsys.readouterr().err == f"chexscale: {taken} exists and is not an empty folder\n"
+    assert [p.name for p in taken.iterdir()] == ["old.png"]
+
+    out = tmp_path / "figures"
+    bad = write_recipes(tmp_path / "bad.yaml", dataclasses.replace(RECIPE, columns=0))
+    assert plot(fitted, out, bad) == 1
+    assert capsys.readouterr().err == (
+        f"chexscale: {bad}: figure_a: columns must be a positive integer\n"
+    )
+
+    manifest = json.loads((fitted / "manifest.json").read_text())
+    (fitted / "manifest.json").write_text(json.dumps(manifest | {"model": "other"}))
+    assert plot(fitted, out, recipes) == 1
+    assert capsys.readouterr().err == (
+        f"chexscale: no figure in {recipes} is drawn from a other fit ({fitted})\n"
+    )
+
+    (fitted / "manifest.json").write_text("[]\n")
+    assert plot(fitted, out, recipes) == 1
+    assert capsys.readouterr().err == (
+        f"chexscale: {fitted / 'manifest.json'}: expected a JSON object\n"
+    )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".figures.*"))
+
+
+def test_plot_draws_only_the_figures_of_the_fits_model(
+    fitted: Path, tmp_path: Path, capsys
+) -> None:
+    capsys.readouterr()
+    other = dataclasses.replace(RECIPE, name="figure_b", model="richards_extension")
+    recipes = write_recipes(tmp_path / "figures.yaml", other, RECIPE)
+    out = tmp_path / "figures"
+    assert plot(fitted, out, recipes) == 0
+    assert capsys.readouterr().out == f"wrote figure_a to {out}\n"
+    names = sorted(p.name for p in out.iterdir())
+    assert names == ["figure_a.json", "figure_a.pdf", "figure_a.png"]  # no figure_b
+
+
+def test_plot_uses_the_paper_recipes_from_any_folder(
+    fitted: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    capsys.readouterr()
+    monkeypatch.chdir(tmp_path)  # not the repository: the default must not depend on it
+    assert plot(fitted, tmp_path / "figures") == 1  # the synthetic study has two concepts only
+    assert capsys.readouterr().err == "chexscale: impression/no_finding: not in the fit\n"
+    assert not (tmp_path / "figures").exists()

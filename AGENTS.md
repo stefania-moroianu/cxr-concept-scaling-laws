@@ -13,6 +13,8 @@ Only the components listed below exist so far.
 - `src/chexscale/analysis/scaling/`: the Richards fit (`models/richards.py`), the multistart
   least-squares engine it runs on (`engine.py`), and the pooled fits from contract tables, one
   curve per format and concept (`pooled.py`).
+- `src/chexscale/analysis/plotting.py`: figures drawn from a saved fit; recipes (panels, order,
+  sizes) in `experiments/midl2027/figures.yaml`.
 - `src/chexscale/cli.py`: the `chexscale` command.
 - `experiments/midl2027/release/`: maintainer scripts that build the released dataset from
   internal files; users never need them.
@@ -31,6 +33,8 @@ Only the components listed below exist so far.
 - `make fit OUT=<folder>`: the pooled Richards fits (`chexscale fit`) of the folder that
   `locations.yaml` lists as `observations`; writes `parameters.csv`, `predictions.csv` and
   `manifest.json` into a new or empty OUT.
+- `make plot FIT=<fit folder> OUT=<folder>`: the figures in `experiments/midl2027/figures.yaml`
+  whose `model` is that fit's, drawn from it (`chexscale plot`).
 - `make format`: apply ruff fixes and formatting.
 - `make lock`: re-resolve `uv.lock` after changing dependencies in `pyproject.toml`.
 - `make hooks`: install the git hooks: the repo guard and ruff on commit, and the history guard
@@ -42,6 +46,8 @@ Only the components listed below exist so far.
 - A checkpoint's seeds are generation replicates, not training runs. Fits use checkpoint-level
   observations (seeds averaged, `n_seeds` kept). Never count seeds as independent points.
 - A change that moves a published number needs the maintainer's sign-off.
+- Plotting reads a saved fit and never refits. Plot tests compare the plot inputs and the drawn
+  artists (found by gid), never pixels.
 - No absolute paths. Code names artifacts by ID; the untracked `locations.yaml` (template:
   `locations.example.yaml`) maps IDs to local paths. Other paths come in as arguments.
 

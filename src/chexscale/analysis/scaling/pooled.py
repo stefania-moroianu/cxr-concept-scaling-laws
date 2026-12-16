@@ -49,11 +49,12 @@ def fit(
     if unexposed.any():
         example = data.loc[unexposed, JOIN].iloc[0].to_dict()
         raise ValueError(f"{int(unexposed.sum())} observations have no exposure, e.g. {example}")
-    taus = {}
+    refs = {}
     if reference is not None:
         ref = REFERENCE.validate(reference)
         ref = ref[(ref["metric"] == metric) & (ref["encoder"] == encoder) & (ref["group"] == group)]
-        taus = ref.set_index("concept")["value"].to_dict()
+        refs = ref.set_index("concept")[["value", "ci_lo", "ci_hi"]].to_dict("index")
+    no_reference = {"value": math.nan, "ci_lo": math.nan, "ci_hi": math.nan}
 
     parameters, predictions = [], []
     for (fmt, concept), d in data.groupby(["format", "concept"], sort=True):
@@ -65,18 +66,19 @@ def fit(
             raise ValueError(f"{fmt}/{concept}: {e}") from None
         if f.best is None:
             raise ValueError(f"{fmt}/{concept}: no valid fit from any of {len(f.attempts)} starts")
-        c = f.crossing(taus.get(concept, math.nan))
+        r = refs.get(concept, no_reference)
+        c = f.crossing(r["value"])
         parameters.append(
             {"format": fmt, "concept": concept, "n_obs": len(d)}
             | {"x_min": f.support[0], "x_max": f.support[1], **f.params}
             | {"objective": f.objective, "rmse": f.rmse, "r2": f.r2}
             | {"bound_flags": ";".join(f.bound_flags) or None, "selected_start": f.best.index}
             | {"n_valid_starts": sum(a.valid for a in f.attempts)}
-            | {"reference": c.tau, "crossing_status": c.status, "x_cross": c.x}
+            | {"reference": c.tau, "reference_ci_lo": r["ci_lo"], "reference_ci_hi": r["ci_hi"]}
+            | {"crossing_status": c.status, "x_cross": c.x}
         )
-        predictions.append(
-            d[["format", "concept", "checkpoint_id", "P", "value"]].assign(fitted=f.predict(P))
-        )
+        columns = ["format", "concept", "checkpoint_id", "rung", "U", "P", "value"]
+        predictions.append(d[columns].assign(fitted=f.predict(P)))
     return (
         RICHARDS_PARAMETERS.validate(pd.DataFrame(parameters)),
         PREDICTIONS.validate(pd.concat(predictions, ignore_index=True)),

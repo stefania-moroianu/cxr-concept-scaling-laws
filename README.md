@@ -59,3 +59,12 @@ environment first (above).
    ```bash
    make fit OUT=<folder>
    ```
+
+6. Draw the paper's Figure A from those fits, into another new or empty folder: `figure_a.png`,
+   `figure_a.pdf` and `figure_a.json` (inputs, recipe, font, versions). The figure's panels,
+   order and sizes are in `experiments/midl2027/figures.yaml`. The paper used the Nimbus Roman
+   font; without it, text widths differ slightly.
+
+   ```bash
+   make plot FIT=<fit folder> OUT=<folder>
+   ```

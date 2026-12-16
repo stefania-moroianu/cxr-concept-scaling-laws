@@ -10,11 +10,13 @@ import platform
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
 import yaml
 
+from chexscale.analysis import plotting
 from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
 from chexscale.core import locations
@@ -23,7 +25,9 @@ from chexscale.core.io import read_csv, sha256
 OBSERVATIONS = "observations"  # artifact ID of the released observation tables
 INPUTS = ("checkpoint_observations.csv", "exposure.csv", "reference.csv")
 SELECTION = {"metric": "auroc_panel", "encoder": "panel", "group": "all"}
+FIT_FILES = ("parameters.csv", "predictions.csv", "manifest.json")
 REPO = Path(__file__).resolve().parents[2]
+RECIPES = Path("experiments/midl2027/figures.yaml")  # in REPO
 
 
 def _git_commit(repo: Path = REPO) -> str | None:
@@ -57,10 +61,41 @@ def _input_hashes(folder: Path) -> dict[str, str]:
     return hashes
 
 
-def fit(locations_file: Path, out: Path) -> None:
+def _provenance(*packages: str) -> dict:
+    """The code and software a result was made with; no host names or paths."""
+    return {
+        "code": {"chexscale": version("chexscale"), "git_commit": _git_commit()},
+        "software": {"python": platform.python_version()}
+        | {pkg: version(pkg) for pkg in ("numpy", "scipy", "pandas", *packages)}
+        | {"platform": f"{platform.system()} {platform.machine()}"},
+    }
+
+
+def _new_folder(out: Path) -> Path:
     out = out.expanduser()
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError(f"{out} exists and is not an empty folder")
+    return out
+
+
+def _write_into(out: Path, write: Callable[[Path], None]) -> None:
+    """Run `write` on a folder next to `out`, then move it into place: `out` never holds partial
+    results."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(f".{out.name}.{os.getpid()}.partial")
+    partial.mkdir()
+    try:
+        write(partial)
+        if out.exists():
+            out.rmdir()
+        partial.rename(out)
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+
+
+def fit(locations_file: Path, out: Path) -> None:
+    out = _new_folder(out)
     folder = locations.load(locations_file.expanduser())[OBSERVATIONS]
     hashes = _input_hashes(folder)
     checkpoints, exposure, reference = (read_csv(folder / name) for name in INPUTS)
@@ -73,26 +108,46 @@ def fit(locations_file: Path, out: Path) -> None:
         "selection": SELECTION,
         "settings": dataclasses.asdict(settings),
         "inputs": {OBSERVATIONS: hashes},
-        "code": {"chexscale": version("chexscale"), "git_commit": _git_commit()},
-        "software": {"python": platform.python_version()}
-        | {pkg: version(pkg) for pkg in ("numpy", "scipy", "pandas")}
-        | {"platform": f"{platform.system()} {platform.machine()}"},
-    }
-    # Write next to `out` and move into place, so `out` never holds partial results.
-    out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_name(f".{out.name}.{os.getpid()}.partial")
-    partial.mkdir()
-    try:
-        parameters.to_csv(partial / "parameters.csv", index=False)
-        predictions.to_csv(partial / "predictions.csv", index=False)
-        (partial / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        if out.exists():
-            out.rmdir()
-        partial.rename(out)
-    except BaseException:
-        shutil.rmtree(partial, ignore_errors=True)
-        raise
+    } | _provenance()
+
+    def write(folder: Path) -> None:
+        parameters.to_csv(folder / "parameters.csv", index=False)
+        predictions.to_csv(folder / "predictions.csv", index=False)
+        (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+    _write_into(out, write)
     print(f"wrote {len(parameters)} curves to {out}")
+
+
+def plot(fit_folder: Path, recipes_file: Path, out: Path) -> None:
+    """Draw the recipes drawn from the fit's model; recipes for other models are skipped."""
+    out = _new_folder(out)
+    fit_folder, recipes_file = fit_folder.expanduser(), recipes_file.expanduser()
+    manifest = json.loads((fit_folder / "manifest.json").read_text())
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{fit_folder / 'manifest.json'}: expected a JSON object")
+    model = manifest.get("model")
+    recipes = plotting.load_recipes(recipes_file)
+    recipes = {name: r for name, r in recipes.items() if r.model == model}
+    if not recipes:
+        raise ValueError(f"no figure in {recipes_file} is drawn from a {model} fit ({fit_folder})")
+    parameters, predictions = (read_csv(fit_folder / n) for n in FIT_FILES[:2])
+    inputs = {name: sha256(fit_folder / name) for name in FIT_FILES}
+    figures = {
+        name: plotting.draw(plotting.panels(parameters, predictions, r), r)
+        for name, r in recipes.items()
+    }
+
+    def write(folder: Path) -> None:
+        for name, fig in figures.items():
+            r = recipes[name]
+            plotting.save(fig, r, folder)
+            record = {"figure": name, "recipe": dataclasses.asdict(r), "inputs": {"fit": inputs}}
+            record |= {"font": plotting.resolved_font(r)} | _provenance("matplotlib")
+            (folder / f"{name}.json").write_text(json.dumps(record, indent=2) + "\n")
+
+    _write_into(out, write)
+    print(f"wrote {', '.join(figures)} to {out}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -111,10 +166,28 @@ def main(argv: list[str] | None = None) -> int:
         help="artifact locations file (default: locations.yaml in the current folder)",
     )
     f.add_argument("--out", type=Path, required=True, help="new or empty folder for the results")
+    p = commands.add_parser(
+        "plot",
+        help="draw the paper figures from a saved fit",
+        description="Draw the figures in the recipes file that are drawn from the fit's model, "
+        "from the folder `chexscale fit` wrote; write <figure>.png, <figure>.pdf and "
+        "<figure>.json (inputs, recipe, font, versions) for each.",
+    )
+    p.add_argument("--fit", type=Path, required=True, help="folder written by `chexscale fit`")
+    p.add_argument(
+        "--recipes",
+        type=Path,
+        default=REPO / RECIPES,
+        help=f"figure recipes (default: {RECIPES} in the chexscale repository)",
+    )
+    p.add_argument("--out", type=Path, required=True, help="new or empty folder for the figures")
     args = ap.parse_args(argv)
     try:
-        fit(args.locations, args.out)
-    except (LookupError, ValueError, OSError) as e:
+        if args.command == "fit":
+            fit(args.locations, args.out)
+        else:
+            plot(args.fit, args.recipes, args.out)
+    except (LookupError, ValueError, OSError, yaml.YAMLError) as e:
         print(f"chexscale: {e}", file=sys.stderr)
         return 1
     return 0

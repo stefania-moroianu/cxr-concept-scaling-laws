@@ -54,7 +54,7 @@ def test_malformed_file_is_refused(tmp_path: Path, text: str) -> None:
 
 
 def test_repeated_id_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(LocationError, match=r"loc\.yaml: repeated artifact ID\(s\) \['a'\]"):
+    with pytest.raises(LocationError, match=r"loc\.yaml: repeated key\(s\) \['a'\]"):
         locations.load(write(tmp_path / "loc.yaml", "a: x\nb: y\na: z\n"))
 
 
