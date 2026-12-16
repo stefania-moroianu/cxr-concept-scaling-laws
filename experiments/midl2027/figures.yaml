@@ -1,13 +1,15 @@
 # Render recipes for the paper's figures, read by `chexscale plot` (`make plot`). Each names the fit
-# it is drawn from, its panels in display order with their names, and its frozen sizes.
+# it is drawn from (its model and checkpoints), the formats it shows, its panels in display order
+# with their names, and its frozen sizes.
 
 figure_a:
   model: richards_pooled
-  format: impression
+  checkpoints: all
+  formats: [impression]
   title: "Synthetic Diagnostic Quality (Conditioning: Report Impression)"
   # The 9 published concepts (lung collapse is not reported): no finding first, then by
   # decreasing prevalence in the full training set.
-  panels:
+  panels: &published
     no_finding: No Finding
     simple_pleural_effusion: Pleural effusion
     atelectasis: Atelectasis
@@ -20,6 +22,22 @@ figure_a:
   n_train_images: 384476  # rung 0, the full real training set
   columns: 3
   size_in: [11.8, 9.4]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [0.25, 1.0]
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+
+# Both formats fitted on the checkpoints both reached (`make fit CHECKPOINTS=matched`).
+figure_c:
+  model: richards_pooled
+  checkpoints: matched
+  formats: [impression, keyword]
+  title: "Synthetic Diagnostic Quality – Comparison of Text Conditioning\nReport Impression vs. Keywords"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [10.56, 9.39]
   xlim_log10: [-0.15, 6.4138]
   ylim: [0.25, 1.0]
   font_pt: 12.5

@@ -11,6 +11,8 @@ RUN  := $(UV) run --locked
 DATA ?= $(HOME)/data/cxr-concept-scaling-research-artifacts
 # The dataset revision the release tests were verified against.
 REVISION ?= e0c602b3329e65f26cfea8165049e25223bf832e
+# Which checkpoints `make fit` uses: all, or matched (those both formats reached; Figure C).
+CHECKPOINTS ?= all
 
 help:            ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n",$$1,$$2}'
@@ -46,7 +48,7 @@ download:        ## download the research-artifacts dataset to DATA (needs appro
 
 fit:             ## fit the pooled Richards curves to the downloaded data; results in OUT
 	$(if $(OUT),,$(error set OUT=<folder>))
-	$(RUN) chexscale fit --out "$(OUT)"
+	$(RUN) chexscale fit --checkpoints $(CHECKPOINTS) --out "$(OUT)"
 
 plot:            ## draw the paper figures from the fit in FIT (written by make fit); files in OUT
 	$(if $(FIT),,$(error set FIT=<folder written by make fit>))

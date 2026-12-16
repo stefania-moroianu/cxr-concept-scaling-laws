@@ -16,8 +16,8 @@ make help             # every target
 ## Reproduce the Richards fits
 
 `make fit` fits the 20 pooled Richards curves (10 concepts × 2 conditioning formats) to the
-released observation tables; the release tests compare them with the historical fits. Set up the
-environment first (above).
+released observation tables; the release tests compare them with the historical fits. `make plot`
+draws the paper's Figures A and C from them. Set up the environment first (above).
 
 1. Request access to the dataset
    [stanfordmimi/cxr-concept-scaling-research-artifacts](https://huggingface.co/datasets/stanfordmimi/cxr-concept-scaling-research-artifacts)
@@ -59,10 +59,18 @@ environment first (above).
    make fit OUT=<folder>
    ```
 
-6. Draw the paper's Figure A from those fits, into another new or empty folder: `figure_a.png`,
-   `figure_a.pdf` and `figure_a.json` (inputs, recipe, font, versions). The figure's panels,
-   order and sizes are in `experiments/midl2027/figures.yaml`. The paper used the Nimbus Roman
-   font; without it, text widths differ slightly.
+   Figure C compares the formats on the checkpoints both reached (the keyword runs stopped
+   earlier). Fit those into another folder:
+
+   ```bash
+   make fit CHECKPOINTS=matched OUT=<folder>
+   ```
+
+6. Draw the figures of a fit into another new or empty folder: Figure A from the fit of all
+   checkpoints, Figure C from the matched one. Each figure gets `<figure>.png`, `<figure>.pdf` and
+   `<figure>.json` (inputs, recipe, font, versions). The panels, order and sizes are in
+   `experiments/midl2027/figures.yaml`. The paper used the Nimbus Roman font; without it, text
+   widths differ slightly.
 
    ```bash
    make plot FIT=<fit folder> OUT=<folder>

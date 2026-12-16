@@ -11,6 +11,8 @@ each radiographic concept as training exposure grows.
 - `src/chexscale/analysis/scaling/`: the Richards fit (`models/richards.py`), the multistart
   least-squares engine it runs on (`engine.py`), and the pooled fits from contract tables, one
   curve per format and concept (`pooled.py`).
+- `src/chexscale/analysis/select.py`: which checkpoints a fit uses: all, or `matched`, those at a
+  rung and step every format reached.
 - `src/chexscale/analysis/plotting.py`: figures drawn from a saved fit; recipes (panels, order,
   sizes) in `experiments/midl2027/figures.yaml`.
 - `src/chexscale/cli.py`: the `chexscale` command.
@@ -30,9 +32,10 @@ each radiographic concept as training exposure grows.
 - `make test T="-m release"`: tests against that download, found through `locations.yaml`.
 - `make fit OUT=<folder>`: the pooled Richards fits (`chexscale fit`) of the folder that
   `locations.yaml` lists as `observations`; writes `parameters.csv`, `predictions.csv` and
-  `manifest.json` into a new or empty OUT.
+  `manifest.json` into a new or empty OUT. `CHECKPOINTS=matched` fits the matched checkpoints
+  only (Figure C).
 - `make plot FIT=<fit folder> OUT=<folder>`: the figures in `experiments/midl2027/figures.yaml`
-  whose `model` is that fit's, drawn from it (`chexscale plot`).
+  whose `model` and `checkpoints` are that fit's, drawn from it (`chexscale plot`).
 - `make format`: apply ruff fixes and formatting.
 - `make lock`: re-resolve `uv.lock` after changing dependencies in `pyproject.toml`.
 - `make hooks`: install the git hooks: the repo guard and ruff on commit, and the history guard

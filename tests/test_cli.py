@@ -19,7 +19,7 @@ from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
 from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
 from chexscale.core.io import read_csv, sha256
-from tests.analysis.test_plotting import RECIPE
+from tests.analysis.test_plotting import OVERLAY, RECIPE
 from tests.analysis.test_pooled import reference, study
 
 
@@ -35,8 +35,9 @@ def observations(tmp_path: Path) -> Path:
     return folder
 
 
-def run(tmp_path: Path, out: Path) -> int:
-    return cli.main(["fit", "--locations", str(tmp_path / "locations.yaml"), "--out", str(out)])
+def run(tmp_path: Path, out: Path, *more: str) -> int:
+    locations = str(tmp_path / "locations.yaml")
+    return cli.main(["fit", "--locations", locations, "--out", str(out), *more])
 
 
 def test_fit_writes_the_tables_and_a_manifest(observations: Path, tmp_path: Path, capsys) -> None:
@@ -57,7 +58,7 @@ def test_fit_writes_the_tables_and_a_manifest(observations: Path, tmp_path: Path
     pd.testing.assert_frame_equal(got, predictions, check_exact=True)
 
     manifest = json.loads((out / "manifest.json").read_text())
-    assert manifest["model"] == "richards_pooled"
+    assert (manifest["model"], manifest["checkpoints"]) == ("richards_pooled", "all")
     assert manifest["selection"] == cli.SELECTION
     settings = json.loads(json.dumps(dataclasses.asdict(richards.Settings())))
     assert manifest["settings"] == settings
@@ -92,6 +93,38 @@ def test_errors_are_one_line_and_leave_no_output(
     assert err.count("\n") == 1
     assert not (tmp_path / "fits").exists()
     assert not list(tmp_path.glob(".fits.*"))
+
+
+def test_a_matched_fit_uses_only_the_checkpoints_both_formats_reached(
+    observations: Path, tmp_path: Path
+) -> None:
+    obs, exposure = study()
+    reached = (exposure["format"] == "impression") | (exposure["step"] <= 1600)
+    kept = exposure.loc[reached, "checkpoint_id"]  # keyword stopped at step 1600
+    obs = obs[obs["checkpoint_id"].isin(kept)]
+    obs.to_csv(observations / "checkpoint_observations.csv", index=False)
+    exposure[reached].to_csv(observations / "exposure.csv", index=False)
+    out = tmp_path / "fits"
+    assert run(tmp_path, out, "--checkpoints", "matched") == 0
+
+    shared = exposure["step"] <= 1600
+    obs = obs[obs["checkpoint_id"].isin(exposure.loc[shared, "checkpoint_id"])]
+    parameters, predictions = pooled.fit(obs, exposure[shared], reference())
+    assert (parameters["n_obs"] == 4 * 5).all()  # 4 rungs x 5 steps, both formats
+    got = RICHARDS_PARAMETERS.validate(read_csv(out / "parameters.csv"))
+    pd.testing.assert_frame_equal(got, parameters, check_exact=True)
+    got = PREDICTIONS.validate(read_csv(out / "predictions.csv"))
+    pd.testing.assert_frame_equal(got, predictions, check_exact=True)
+    assert json.loads((out / "manifest.json").read_text())["checkpoints"] == "matched"
+
+
+def test_unknown_checkpoints_are_refused(tmp_path: Path, capsys) -> None:
+    with pytest.raises(SystemExit):
+        run(tmp_path, tmp_path / "fits", "--checkpoints", "some")
+    assert "invalid choice: 'some'" in capsys.readouterr().err
+    with pytest.raises(ValueError, match=r"checkpoints must be one of \['all', 'matched'\]"):
+        cli.fit(tmp_path / "locations.yaml", tmp_path / "fits", "some")
+    assert not (tmp_path / "fits").exists()
 
 
 def test_missing_location_entry_is_named(tmp_path: Path, capsys) -> None:
@@ -208,7 +241,8 @@ def test_plot_errors_are_one_line_and_leave_no_output(
     (fitted / "manifest.json").write_text(json.dumps(manifest | {"model": "other"}))
     assert plot(fitted, out, recipes) == 1
     assert capsys.readouterr().err == (
-        f"chexscale: no figure in {recipes} is drawn from a other fit ({fitted})\n"
+        f"chexscale: no figure in {recipes} is drawn from a other fit of all checkpoints "
+        f"({fitted})\n"
     )
 
     (fitted / "manifest.json").write_text("[]\n")
@@ -220,17 +254,20 @@ def test_plot_errors_are_one_line_and_leave_no_output(
     assert not list(tmp_path.glob(".figures.*"))
 
 
-def test_plot_draws_only_the_figures_of_the_fits_model(
+def test_plot_draws_only_the_figures_of_the_fits_model_and_checkpoints(
     fitted: Path, tmp_path: Path, capsys
 ) -> None:
-    capsys.readouterr()
     other = dataclasses.replace(RECIPE, name="figure_b", model="richards_extension")
-    recipes = write_recipes(tmp_path / "figures.yaml", other, RECIPE)
-    out = tmp_path / "figures"
-    assert plot(fitted, out, recipes) == 0
-    assert capsys.readouterr().out == f"wrote figure_a to {out}\n"
-    names = sorted(p.name for p in out.iterdir())
-    assert names == ["figure_a.json", "figure_a.pdf", "figure_a.png"]  # no figure_b
+    recipes = write_recipes(tmp_path / "figures.yaml", other, RECIPE, OVERLAY)
+    assert run(tmp_path, tmp_path / "matched", "--checkpoints", "matched") == 0
+    for fit, drawn in ((fitted, "figure_a"), (tmp_path / "matched", "figure_c")):
+        capsys.readouterr()
+        out = tmp_path / f"figures_{drawn}"
+        assert plot(fit, out, recipes) == 0
+        assert capsys.readouterr().out == f"wrote {drawn} to {out}\n"
+        assert sorted(p.name for p in out.iterdir()) == [
+            f"{drawn}.{e}" for e in ("json", "pdf", "png")
+        ]
 
 
 def test_plot_uses_the_paper_recipes_from_any_folder(

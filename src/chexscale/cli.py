@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from chexscale.analysis import plotting
+from chexscale.analysis import plotting, select
 from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
 from chexscale.core import locations
@@ -94,17 +94,22 @@ def _write_into(out: Path, write: Callable[[Path], None]) -> None:
         raise
 
 
-def fit(locations_file: Path, out: Path) -> None:
+def fit(locations_file: Path, out: Path, checkpoints: str = "all") -> None:
+    if checkpoints not in select.CHECKPOINTS:
+        raise ValueError(f"checkpoints must be one of {list(select.CHECKPOINTS)}")
     out = _new_folder(out)
     folder = locations.load(locations_file.expanduser())[OBSERVATIONS]
     hashes = _input_hashes(folder)
-    checkpoints, exposure, reference = (read_csv(folder / name) for name in INPUTS)
+    observations, exposure, reference = (read_csv(folder / name) for name in INPUTS)
+    if checkpoints == "matched":
+        observations, exposure = select.matched(observations, exposure)
     settings = richards.Settings()
     parameters, predictions = pooled.fit(
-        checkpoints, exposure, reference, settings=settings, **SELECTION
+        observations, exposure, reference, settings=settings, **SELECTION
     )
     manifest = {
         "model": "richards_pooled",
+        "checkpoints": checkpoints,
         "selection": SELECTION,
         "settings": dataclasses.asdict(settings),
         "inputs": {OBSERVATIONS: hashes},
@@ -120,17 +125,22 @@ def fit(locations_file: Path, out: Path) -> None:
 
 
 def plot(fit_folder: Path, recipes_file: Path, out: Path) -> None:
-    """Draw the recipes drawn from the fit's model; recipes for other models are skipped."""
+    """Draw the recipes drawn from the fit's model and checkpoints; other recipes are skipped."""
     out = _new_folder(out)
     fit_folder, recipes_file = fit_folder.expanduser(), recipes_file.expanduser()
     manifest = json.loads((fit_folder / "manifest.json").read_text())
     if not isinstance(manifest, dict):
         raise ValueError(f"{fit_folder / 'manifest.json'}: expected a JSON object")
-    model = manifest.get("model")
+    model, checkpoints = manifest.get("model"), manifest.get("checkpoints")
     recipes = plotting.load_recipes(recipes_file)
-    recipes = {name: r for name, r in recipes.items() if r.model == model}
+    recipes = {
+        name: r for name, r in recipes.items() if (r.model, r.checkpoints) == (model, checkpoints)
+    }
     if not recipes:
-        raise ValueError(f"no figure in {recipes_file} is drawn from a {model} fit ({fit_folder})")
+        raise ValueError(
+            f"no figure in {recipes_file} is drawn from a {model} fit of {checkpoints} "
+            f"checkpoints ({fit_folder})"
+        )
     parameters, predictions = (read_csv(fit_folder / n) for n in FIT_FILES[:2])
     inputs = {name: sha256(fit_folder / name) for name in FIT_FILES}
     figures = {
@@ -165,13 +175,19 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("locations.yaml"),
         help="artifact locations file (default: locations.yaml in the current folder)",
     )
+    f.add_argument(
+        "--checkpoints",
+        choices=select.CHECKPOINTS,
+        default="all",
+        help="all checkpoints (default), or only those at a rung and step both formats reached",
+    )
     f.add_argument("--out", type=Path, required=True, help="new or empty folder for the results")
     p = commands.add_parser(
         "plot",
         help="draw the paper figures from a saved fit",
-        description="Draw the figures in the recipes file that are drawn from the fit's model, "
-        "from the folder `chexscale fit` wrote; write <figure>.png, <figure>.pdf and "
-        "<figure>.json (inputs, recipe, font, versions) for each.",
+        description="Draw the figures in the recipes file that are drawn from the fit's model "
+        "and checkpoints, from the folder `chexscale fit` wrote; write <figure>.png, "
+        "<figure>.pdf and <figure>.json (inputs, recipe, font, versions) for each.",
     )
     p.add_argument("--fit", type=Path, required=True, help="folder written by `chexscale fit`")
     p.add_argument(
@@ -184,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         if args.command == "fit":
-            fit(args.locations, args.out)
+            fit(args.locations, args.out, args.checkpoints)
         else:
             plot(args.fit, args.recipes, args.out)
     except (LookupError, ValueError, OSError, yaml.YAMLError) as e:

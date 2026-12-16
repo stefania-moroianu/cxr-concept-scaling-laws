@@ -3,7 +3,8 @@
 List the dataset's artifacts in locations.yaml (template: locations.example.yaml) and run
 `make test T="-m release"`. `chexscale fit` refits every concept and format from the released
 observations, and its outputs are compared with the December fit (same algorithm) and the
-October 30 fit behind the paper's figures.
+October 30 fit behind the paper's figures; with `--checkpoints matched`, with October 30's fit of
+the impression checkpoints the keyword runs also reached.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import pandas as pd
 import pytest
 
 from chexscale import cli
+from chexscale.analysis import plotting, select
 from chexscale.analysis.scaling.models import richards as R
 from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
 from chexscale.core.io import read_csv
@@ -24,7 +26,11 @@ pytestmark = pytest.mark.release
 
 FORMATS = ("impression", "keyword")
 LABELS = (0, 4, 3, 2, 26, 15, 21, 18, 6, 13)  # the order the historical config lists them
-OCT30_STATUS = {"in_range": "within_support", "extrapolated_high": "extrapolated_above_support"}
+OCT30_STATUS = {
+    "in_range": "within_support",
+    "extrapolated_high": "extrapolated_above_support",
+    "not_attainable": "no_finite_crossing_reference_ge_H",  # the reference is above the plateau
+}
 
 # The December fit is the same algorithm, so the refit differs from it only by rounding: another
 # libm or LAPACK makes the optimizer stop at a slightly different point where the minimum is flat.
@@ -65,20 +71,34 @@ def december(artifact) -> pd.DataFrame:
 
 
 @pytest.fixture(scope="module")
-def fits(artifact, december, tmp_path_factory) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """`chexscale fit` outputs (parameters, predictions), with the historical label index."""
+def outputs(artifact, tmp_path_factory) -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
+    """`chexscale fit` outputs (parameters, predictions) by checkpoint selection."""
     artifact("observations")  # fails unless listed
-    out = tmp_path_factory.mktemp("fits")
-    assert cli.main(["fit", "--locations", str(LOCATIONS), "--out", str(out)]) == 0
+    out = {}
+    for checkpoints in select.CHECKPOINTS:
+        folder = tmp_path_factory.mktemp(f"fit_{checkpoints}")
+        cmd = ["fit", "--locations", str(LOCATIONS), "--checkpoints", checkpoints]
+        assert cli.main([*cmd, "--out", str(folder)]) == 0
+        out[checkpoints] = (
+            RICHARDS_PARAMETERS.validate(read_csv(folder / "parameters.csv")),
+            PREDICTIONS.validate(read_csv(folder / "predictions.csv")),
+        )
+    return out
+
+
+@pytest.fixture(scope="module")
+def fits(outputs, december) -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
+    """The outputs with the historical label index; parameters indexed by format and label."""
     keys = december.reset_index()
     label = dict(zip(keys["label_key"].str.lower(), keys["label_idx"], strict=True))
-    parameters = RICHARDS_PARAMETERS.validate(read_csv(out / "parameters.csv"))
-    predictions = PREDICTIONS.validate(read_csv(out / "predictions.csv"))
-    parameters["label_idx"] = parameters["concept"].map(label)
-    predictions["label_idx"] = predictions["concept"].map(label)
-    fitted = set(zip(parameters["format"], parameters["label_idx"], strict=True))
-    assert fitted == {(fmt, lab) for fmt in FORMATS for lab in LABELS}
-    return parameters.set_index(["format", "label_idx"]), predictions
+    out = {}
+    for checkpoints, (parameters, predictions) in outputs.items():
+        parameters = parameters.assign(label_idx=parameters["concept"].map(label))
+        predictions = predictions.assign(label_idx=predictions["concept"].map(label))
+        fitted = set(zip(parameters["format"], parameters["label_idx"], strict=True))
+        assert fitted == {(fmt, lab) for fmt in FORMATS for lab in LABELS}
+        out[checkpoints] = (parameters.set_index(["format", "label_idx"]), predictions)
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -114,7 +134,7 @@ def test_default_settings_are_the_historical_config(artifact) -> None:
 @pytest.mark.parametrize("label", LABELS)
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_fit_reproduces_the_december_fit(fits, december, fmt, label) -> None:
-    f = fits[0].loc[(fmt, label)]
+    f = fits["all"][0].loc[(fmt, label)]
     ref = december.loc[(fmt, label)]
     got, want = params(f), params(ref)
     assert f["n_obs"] == ref["n_obs"]
@@ -139,7 +159,7 @@ def test_fit_reproduces_the_december_fit(fits, december, fmt, label) -> None:
 
 def test_predictions_reproduce_the_december_fit(fits, artifact) -> None:
     pred = read_csv(artifact("richards_pooled_dec06") / "fit/observation_predictions.csv")
-    got = fits[1]
+    got = fits["all"][1]
     assert len(got) == len(pred)
     for (fmt, label), d in got.groupby(["format", "label_idx"]):
         p = pred[(pred["format"] == fmt) & (pred["label_idx"] == label)]
@@ -148,10 +168,17 @@ def test_predictions_reproduce_the_december_fit(fits, artifact) -> None:
 
 
 @pytest.mark.parametrize("label", LABELS)
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_fit_matches_the_oct30_fit(fits, oct30, fmt, label) -> None:
-    f = fits[0].loc[(fmt, label)]
-    ref = oct30.loc[(f"{fmt}_full", label)]
+@pytest.mark.parametrize(
+    ("checkpoints", "fmt", "fit_set"),
+    [
+        ("all", "impression", "impression_full"),
+        ("all", "keyword", "keyword_full"),
+        ("matched", "impression", "impression_matched"),
+    ],
+)
+def test_fit_matches_the_oct30_fit(fits, oct30, checkpoints, fmt, fit_set, label) -> None:
+    f = fits[checkpoints][0].loc[(fmt, label)]
+    ref = oct30.loc[(fit_set, label)]
     got, want = params(f), params(ref)
     assert f["n_obs"] == ref["n_obs"]
     assert (f["x_min"], f["x_max"]) == pytest.approx((ref["x_min"], ref["x_max"]), abs=1e-12)
@@ -165,3 +192,23 @@ def test_fit_matches_the_oct30_fit(fits, oct30, fmt, label) -> None:
     assert f["reference"] == pytest.approx(ref["q_real"], abs=1e-12)
     assert f["crossing_status"] == OCT30_STATUS[ref["threshold_status"]]
     assert f["x_cross"] == pytest.approx(ref["x_real"], rel=OCT30_PARAM_RTOL, nan_ok=True)
+
+
+def test_matching_keeps_every_keyword_checkpoint(outputs) -> None:
+    """Every keyword checkpoint has an impression twin, so the keyword fits are unchanged."""
+    for i, table in enumerate(("parameters", "predictions")):
+        full, matched = (outputs[c][i] for c in select.CHECKPOINTS)
+        full, matched = (
+            t[t["format"] == "keyword"].reset_index(drop=True) for t in (full, matched)
+        )
+        pd.testing.assert_frame_equal(matched, full, check_exact=True, obj=table)
+
+
+def test_the_paper_figures_draw_from_the_fits(outputs) -> None:
+    recipes = plotting.load_recipes(cli.REPO / cli.RECIPES)
+    titles = {}
+    for name, r in recipes.items():
+        shown = plotting.panels(*outputs[r.checkpoints], r)
+        plotting.draw(shown, r)
+        titles[name] = [p.title for p in shown]
+    assert titles["figure_c"] == titles["figure_a"]  # the same prevalences

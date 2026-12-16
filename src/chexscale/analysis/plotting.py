@@ -27,11 +27,15 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import FuncFormatter, LogLocator, MultipleLocator, NullFormatter
 
+from chexscale.analysis import select
 from chexscale.analysis.scaling.models import richards
 from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
 from chexscale.core.io import read_yaml
 
 FORMAT_COLOUR = {"impression": "#AA4499", "keyword": "#E36C2A"}
+FORMAT_LABEL = {"impression": "Impression", "keyword": "Keyword"}
+FORMAT_LINE = {"impression": "-", "keyword": (0, (5, 2))}
+FORMAT_MARKER = {"impression": "o", "keyword": "s"}
 REAL, INK, BLACK = "#c1272d", "#333333", "#1a1a1a"
 DOTTED = (0, (1, 1.4))
 CMAP = mcolors.LinearSegmentedColormap.from_list(
@@ -60,11 +64,17 @@ LEGEND = (
 
 @dataclass(frozen=True)
 class Recipe:
-    """How one figure is drawn: from which fit, which panels in which order, at what size."""
+    """How one figure is drawn: from which fit, which panels in which order, at what size.
+
+    With one format, checkpoints are coloured by rung under a colour bar and each panel notes its
+    fit's R² and RMSE. With several, each format has its own colour, marker and line style, and
+    there are no notes.
+    """
 
     name: str
     model: str  # the `model` named in the fit's manifest.json
-    format: str
+    checkpoints: str  # the fit's checkpoint selection, also in its manifest.json
+    formats: tuple[str, ...]
     title: str
     panels: Mapping[str, str]  # concept ID -> panel name, in display order
     n_train_images: int  # rung 0, the full real training set: prevalence and colour bar label
@@ -135,22 +145,33 @@ def load_recipes(path: str | Path) -> dict[str, Recipe]:
             isinstance(k, str) and isinstance(v, str) for k, v in panels.items()
         ):
             raise ValueError(f"{path}: {name}: panels must map concept IDs to panel names")
-        if entry["format"] not in FORMAT_COLOUR:
-            raise ValueError(f"{path}: {name}: format must be one of {sorted(FORMAT_COLOUR)}")
+        formats = entry["formats"]
+        if not (
+            isinstance(formats, list)
+            and formats
+            and all(isinstance(f, str) and f in FORMAT_COLOUR for f in formats)
+            and len(set(formats)) == len(formats)
+        ):
+            raise ValueError(
+                f"{path}: {name}: formats must be distinct, from {sorted(FORMAT_COLOUR)}"
+            )
+        if entry["checkpoints"] not in select.CHECKPOINTS:
+            raise ValueError(
+                f"{path}: {name}: checkpoints must be one of {list(select.CHECKPOINTS)}"
+            )
         wrong = [f"{k} must be {kind}" for k, (ok, kind) in _VALUES.items() if not ok(entry[k])]
         if wrong:
             raise ValueError(f"{path}: {name}: " + "; ".join(wrong))
-        pairs = {k: tuple(entry[k]) for k in ("size_in", "xlim_log10", "ylim")}
+        pairs = {k: tuple(entry[k]) for k in ("formats", "size_in", "xlim_log10", "ylim")}
         recipes[name] = Recipe(name=str(name), **(entry | pairs))
     return recipes
 
 
 @dataclass(frozen=True)
-class Panel:
-    """Everything one panel shows. Exposures are raw P (the axis is log scale)."""
+class Series:
+    """One format's checkpoints and fit in a panel. Exposures are raw P (the axis is log scale)."""
 
-    concept: str
-    title: str
+    format: str
     P: np.ndarray  # one checkpoint per element
     auroc: np.ndarray
     rung: np.ndarray
@@ -158,62 +179,88 @@ class Panel:
     extrapolated: tuple[tuple[np.ndarray, np.ndarray], ...]  # dotted, support to axis edges
     inflection: tuple[float, float] | None  # None when it lies outside the axes
     crossing: tuple[float, float] | None  # where the curve reaches the reference, if drawn
-    reference: tuple[float, float, float] | None  # value, ci_lo, ci_hi
     note: str
 
 
+@dataclass(frozen=True)
+class Panel:
+    """Everything one panel shows."""
+
+    concept: str
+    title: str
+    reference: tuple[float, float, float] | None  # value, ci_lo, ci_hi
+    series: tuple[Series, ...]  # in the recipe's format order
+
+
 def panels(parameters: pd.DataFrame, predictions: pd.DataFrame, recipe: Recipe) -> list[Panel]:
-    """The plot inputs of a grid of Richards fits: one panel per concept in the recipe."""
+    """The plot inputs of a grid of Richards fits: one panel per concept in the recipe, with one
+    series per format."""
     params = RICHARDS_PARAMETERS.validate(parameters)
     pred = PREDICTIONS.validate(predictions)
     lo, hi = recipe.xlim_log10
+    y_lo, y_hi = recipe.ylim
     out = []
     for concept, name in recipe.panels.items():
-        where = f"{recipe.format}/{concept}"
-        row = params[(params["format"] == recipe.format) & (params["concept"] == concept)]
-        d = pred[(pred["format"] == recipe.format) & (pred["concept"] == concept)]
-        if row.empty or d.empty:
-            raise ValueError(f"{where}: not in the fit")
-        row = row.iloc[0]
-        P = d["P"].to_numpy(dtype=np.float64)
-        y = d["value"].to_numpy(dtype=np.float64)
-        with np.errstate(divide="ignore"):
-            x = np.log10(P)
-        inside = (x >= lo) & (x <= hi) & (y >= recipe.ylim[0]) & (y <= recipe.ylim[1])
-        if not inside.all():
-            raise ValueError(f"{where}: {int((~inside).sum())} checkpoint(s) outside the axes")
-        unknown = sorted(set(d["rung"]) - set(RUNG_SIZE))
-        if unknown:
-            raise ValueError(f"{where}: rung(s) {unknown} have no training-set share")
-        u0 = d.loc[d["rung"] == 0, "U"].unique()
-        if len(u0) != 1:
-            raise ValueError(f"{where}: the prevalence needs one rung-0 count U, found {len(u0)}")
-        p = {q: float(row[q]) for q in richards.PARAMS}
-        a, b = float(row["x_min"]), float(row["x_max"])
-        xs = np.linspace(a, b, CURVE_POINTS)
-        edges = [np.linspace(lo, a, EDGE_POINTS), np.linspace(b, hi, EDGE_POINTS)]
-        x0, ref, xc = p["x0"], float(row["reference"]), float(row["x_cross"])
-        y_lo, y_hi = recipe.ylim
-        if math.isfinite(ref) and not y_lo <= ref <= y_hi:
-            raise ValueError(f"{where}: the reference {ref:g} is outside the axes")
-        y0 = float(richards.curve(np.array([x0]), **p)[0])
+        series, reference, full_set_counts = [], None, set()
+        for fmt in recipe.formats:
+            where = f"{fmt}/{concept}"
+            row = params[(params["format"] == fmt) & (params["concept"] == concept)]
+            d = pred[(pred["format"] == fmt) & (pred["concept"] == concept)]
+            if row.empty or d.empty:
+                raise ValueError(f"{where}: not in the fit")
+            row = row.iloc[0]
+            P = d["P"].to_numpy(dtype=np.float64)
+            y = d["value"].to_numpy(dtype=np.float64)
+            with np.errstate(divide="ignore"):
+                x = np.log10(P)
+            inside = (x >= lo) & (x <= hi) & (y >= y_lo) & (y <= y_hi)
+            if not inside.all():
+                raise ValueError(f"{where}: {int((~inside).sum())} checkpoint(s) outside the axes")
+            unknown = sorted(set(d["rung"]) - set(RUNG_SIZE))
+            if unknown:
+                raise ValueError(f"{where}: rung(s) {unknown} have no training-set share")
+            full_set_counts.update(d.loc[d["rung"] == 0, "U"])
+            ref = row[["reference", "reference_ci_lo", "reference_ci_hi"]].to_numpy(np.float64)
+            if reference is None:
+                reference = ref
+            elif not np.array_equal(ref, reference, equal_nan=True):
+                raise ValueError(f"{concept}: the formats have different references")
+            p = {q: float(row[q]) for q in richards.PARAMS}
+            a, b = float(row["x_min"]), float(row["x_max"])
+            xs = np.linspace(a, b, CURVE_POINTS)
+            edges = [np.linspace(lo, a, EDGE_POINTS), np.linspace(b, hi, EDGE_POINTS)]
+            x0, xc = p["x0"], float(row["x_cross"])
+            if math.isfinite(ref[0]) and not y_lo <= ref[0] <= y_hi:
+                raise ValueError(f"{where}: the reference {ref[0]:g} is outside the axes")
+            y0 = float(richards.curve(np.array([x0]), **p)[0])
+            series.append(
+                Series(
+                    format=fmt,
+                    P=P,
+                    auroc=y,
+                    rung=d["rung"].to_numpy(),
+                    fit=(10**xs, richards.curve(xs, **p)),
+                    extrapolated=tuple(
+                        (10**e, richards.curve(e, **p)) for e in edges if e[-1] > e[0]
+                    ),
+                    inflection=(10**x0, y0) if lo <= x0 <= hi and y_lo <= y0 <= y_hi else None,
+                    crossing=(10**xc, float(ref[0]))
+                    if row["crossing_status"] in CROSSING_DRAWN and lo <= xc <= hi
+                    else None,
+                    note=rf"$R^2$ {row['r2']:.2f} · RMSE {row['rmse']:.3f}",
+                )
+            )
+        if len(full_set_counts) != 1:
+            raise ValueError(
+                f"{concept}: the prevalence needs one rung-0 count U, found {len(full_set_counts)}"
+            )
+        (u0,) = full_set_counts
         out.append(
             Panel(
                 concept=concept,
-                title=f"{name} (prev. {100 * u0[0] / recipe.n_train_images:.1f}%)",
-                P=P,
-                auroc=y,
-                rung=d["rung"].to_numpy(),
-                fit=(10**xs, richards.curve(xs, **p)),
-                extrapolated=tuple((10**e, richards.curve(e, **p)) for e in edges if e[-1] > e[0]),
-                inflection=(10**x0, y0) if lo <= x0 <= hi and y_lo <= y0 <= y_hi else None,
-                crossing=(10**xc, ref)
-                if row["crossing_status"] in CROSSING_DRAWN and lo <= xc <= hi
-                else None,
-                reference=(ref, float(row["reference_ci_lo"]), float(row["reference_ci_hi"]))
-                if math.isfinite(ref)
-                else None,
-                note=rf"$R^2$ {row['r2']:.2f} · RMSE {row['rmse']:.3f}",
+                title=f"{name} (prev. {100 * u0 / recipe.n_train_images:.1f}%)",
+                reference=tuple(map(float, reference)) if math.isfinite(reference[0]) else None,
+                series=tuple(series),
             )
         )
     return out
@@ -284,21 +331,74 @@ def _even_decade(value: float, _position: object) -> str:
     return rf"$\mathdefault{{10^{{{e}}}}}$" if e % 2 == 0 else ""
 
 
-def _legend_handles(colour: str) -> list:
-    return [
-        Line2D([], [], ls="none", marker="o", ms=7, mfc="#777777", mec="white"),
-        Line2D([], [], color=colour, lw=1.4),
-        Line2D([], [], ls="none", marker="o", ms=9, mfc=colour, mec="white"),
-        Line2D([], [], ls="none", marker="D", ms=8, mfc=colour, mec="white"),
-        (Patch(color=REAL, alpha=0.2, lw=0), Line2D([], [], color=REAL, ls=DOTTED, lw=0.9)),
-        Line2D([], [], color=BLACK, ls=DOTTED, lw=0.9),
+def _legend(formats: tuple[str, ...]) -> tuple[list, list[str]]:
+    real = (Patch(color=REAL, alpha=0.2, lw=0), Line2D([], [], color=REAL, ls=DOTTED, lw=0.9))
+    chance = Line2D([], [], color=BLACK, ls=DOTTED, lw=0.9)
+    if len(formats) == 1:
+        (fmt,) = formats
+        colour = FORMAT_COLOUR[fmt]
+        handles = [
+            Line2D([], [], ls="none", marker="o", ms=7, mfc="#777777", mec="white"),
+            Line2D([], [], color=colour, lw=1.4, ls=FORMAT_LINE[fmt]),
+            Line2D([], [], ls="none", marker="o", ms=9, mfc=colour, mec="white"),
+            Line2D([], [], ls="none", marker="D", ms=8, mfc=colour, mec="white"),
+        ]
+        return [*handles, real, chance], list(LEGEND)
+    point = dict(ls="none", ms=6, mec="none", alpha=0.45)
+    handles = [
+        (
+            Line2D([], [], marker=FORMAT_MARKER[f], mfc=FORMAT_COLOUR[f], **point),
+            Line2D([], [], color=FORMAT_COLOUR[f], lw=1.4, ls=FORMAT_LINE[f]),
+        )
+        for f in formats
     ]
+    handles += [
+        Line2D([], [], ls="none", marker="o", ms=9, mfc="#777777", mec="white"),
+        Line2D([], [], ls="none", marker="D", ms=8, mfc="#777777", mec="white"),
+    ]
+    return [*handles, real, chance], [FORMAT_LABEL[f] for f in formats] + list(LEGEND[2:])
+
+
+def _series(ax, s: Series, recipe: Recipe, norm: mcolors.Normalize | None, halo: list) -> None:
+    """One format's checkpoints, fit, markers and (coloured by rung only) note."""
+    colour, tag = FORMAT_COLOUR[s.format], f"/{s.format}"
+    if norm is not None:
+        dots = dict(c=s.rung, cmap=CMAP, norm=norm, s=12, lw=0.3, edgecolors="white", alpha=0.8)
+        ax.scatter(s.P, s.auroc, zorder=3, gid="checkpoints" + tag, **dots)
+    else:
+        dots = dict(color=colour, marker=FORMAT_MARKER[s.format], s=8, lw=0, alpha=0.2)
+        ax.scatter(s.P, s.auroc, zorder=2.8, gid="checkpoints" + tag, **dots)
+    line = dict(color=colour, ls=FORMAT_LINE[s.format])
+    ax.plot(*s.fit, lw=1.4, zorder=4, path_effects=halo, gid="fit" + tag, **line)
+    for xs, ys in s.extrapolated:
+        ax.plot(xs, ys, color=colour, lw=0.85, ls=DOTTED, zorder=3.8, gid="extrapolated" + tag)
+    markers = (("inflection", s.inflection, "o", 7.0), ("crossing", s.crossing, "D", 7.5))
+    for gid, point, marker, size in markers:
+        if point is not None:
+            P, y = point
+            drop = dict(color=colour, lw=0.6, alpha=0.8, zorder=3.6, gid=f"{gid}_drop{tag}")
+            ax.plot([P, P], [recipe.ylim[0], y], **drop)
+            mark = dict(marker=marker, ms=size, mfc=colour, mec="white", mew=0.9)
+            ax.plot([P], [y], ls="none", zorder=6, gid=gid + tag, **mark)
+    if norm is not None:
+        ax.text(
+            0.03,
+            0.04,
+            s.note,
+            transform=ax.transAxes,
+            fontsize=recipe.font_pt,
+            color=INK,
+            bbox={"boxstyle": "round,pad=0.25", "fc": "white", "ec": "#dddddd", "alpha": 0.7},
+            zorder=7,
+            gid="note" + tag,
+        )
 
 
 def draw(shown: list[Panel], recipe: Recipe) -> Figure:
-    """The figure of the plot inputs: a grid of panels, a rung colour bar and a legend."""
-    colour = FORMAT_COLOUR[recipe.format]
-    rungs = sorted({int(r) for p in shown for r in p.rung})
+    """The figure of the plot inputs: a grid of panels and a legend, with a rung colour bar when
+    the checkpoints are coloured by rung."""
+    by_rung = len(recipe.formats) == 1
+    rungs = sorted({int(r) for p in shown for s in p.series for r in s.rung})
     norm = mcolors.Normalize(rungs[0], rungs[-1] if len(rungs) > 1 else rungs[0] + 1)
     halo = [patheffects.Stroke(linewidth=3.0, foreground="white"), patheffects.Normal()]
     with matplotlib.rc_context(style(recipe)):
@@ -319,71 +419,41 @@ def draw(shown: list[Panel], recipe: Recipe) -> Figure:
                 if ci_lo < ci_hi:  # False for a missing interval (NaN)
                     ax.axhspan(ci_lo, ci_hi, color=REAL, alpha=0.1, lw=0, zorder=1.2, gid="ci")
                 ax.axhline(value, color=REAL, ls=DOTTED, lw=0.9, zorder=2.6, gid="reference")
-            ax.scatter(
-                p.P,
-                p.auroc,
-                c=p.rung,
-                cmap=CMAP,
-                norm=norm,
-                s=12,
-                lw=0.3,
-                edgecolors="white",
-                alpha=0.8,
-                zorder=3,
-                gid="checkpoints",
-            )
-            ax.plot(*p.fit, color=colour, lw=1.4, zorder=4, path_effects=halo, gid="fit")
-            for xs, ys in p.extrapolated:
-                ax.plot(xs, ys, color=colour, lw=0.85, ls=DOTTED, zorder=3.8, gid="extrapolated")
-            markers = (("inflection", p.inflection, "o", 7.0), ("crossing", p.crossing, "D", 7.5))
-            for gid, point, marker, size in markers:
-                if point is not None:
-                    P, y = point
-                    drop = dict(color=colour, lw=0.6, alpha=0.8, zorder=3.6, gid=f"{gid}_drop")
-                    ax.plot([P, P], [recipe.ylim[0], y], **drop)
-                    mark = dict(marker=marker, ms=size, mfc=colour, mec="white", mew=0.9)
-                    ax.plot([P], [y], ls="none", zorder=6, gid=gid, **mark)
-            ax.text(
-                0.03,
-                0.04,
-                p.note,
-                transform=ax.transAxes,
-                fontsize=recipe.font_pt,
-                color=INK,
-                bbox={"boxstyle": "round,pad=0.25", "fc": "white", "ec": "#dddddd", "alpha": 0.7},
-                zorder=7,
-                gid="note",
-            )
+            for s in p.series:
+                _series(ax, s, recipe, norm if by_rung else None, halo)
         fig.suptitle(recipe.title, fontweight="bold")
         fig.supylabel(Y_LABEL)
         x_label = fig.supxlabel(X_LABEL)
-        # The bar spans the top of the grid; its label hangs in the space below it.
-        bar = fig.colorbar(
-            ScalarMappable(norm=norm, cmap=CMAP),
-            ax=axes,
-            ticks=rungs,
-            shrink=0.7,
-            anchor=(0.0, 1.0),
-            aspect=21,
-            pad=0.01,
-        )
-        bar.ax.set_gid("colour_bar")
-        bar.set_ticklabels([RUNG_SIZE[k] for k in rungs])
-        bar.ax.invert_yaxis()  # rung 0 is the largest set: largest at the top
-        label = ["Training Dataset Size", f"(% of all {recipe.n_train_images:,} real images)"]
-        label = "\n".join(textwrap.fill(part, 9) for part in label)
-        # Starts at the bar's left edge, so it extends over the tick labels' margin, not a panel.
-        bar.ax.set_xlabel(label, fontsize=recipe.large_font_pt, ha="left", multialignment="center")
-        bar.ax.xaxis.set_label_coords(0.0, -0.02)
-        bar.outline.set_linewidth(0.8)
+        if by_rung:
+            # The bar spans the top of the grid; its label hangs in the space below it.
+            bar = fig.colorbar(
+                ScalarMappable(norm=norm, cmap=CMAP),
+                ax=axes,
+                ticks=rungs,
+                shrink=0.7,
+                anchor=(0.0, 1.0),
+                aspect=21,
+                pad=0.01,
+            )
+            bar.ax.set_gid("colour_bar")
+            bar.set_ticklabels([RUNG_SIZE[k] for k in rungs])
+            bar.ax.invert_yaxis()  # rung 0 is the largest set: largest at the top
+            label = ["Training Dataset Size", f"(% of all {recipe.n_train_images:,} real images)"]
+            label = "\n".join(textwrap.fill(part, 9) for part in label)
+            # Starts at the bar's left edge, so it extends over the tick labels' margin, not a
+            # panel.
+            bar.ax.set_xlabel(
+                label, fontsize=recipe.large_font_pt, ha="left", multialignment="center"
+            )
+            bar.ax.xaxis.set_label_coords(0.0, -0.02)
+            bar.outline.set_linewidth(0.8)
         # The legend goes under the shared x label, which the layout's bottom margin would make
         # it overlap: lay the grid out, freeze it, then hang the legend below the label.
         fig.canvas.draw()
         fig.set_layout_engine("none")
         y0 = x_label.get_window_extent().transformed(fig.transFigure.inverted()).y0
         fig.legend(
-            _legend_handles(colour),
-            LEGEND,
+            *_legend(recipe.formats),
             loc="upper center",
             bbox_to_anchor=(0.5, y0 - 0.008),
             ncol=3,

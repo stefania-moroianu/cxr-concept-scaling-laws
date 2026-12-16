@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import colors as mcolors
 
 from chexscale.analysis import plotting
 from chexscale.analysis.plotting import Recipe
@@ -20,7 +21,8 @@ REPO = Path(__file__).resolve().parents[2]
 RECIPE = Recipe(
     name="figure_a",
     model="richards_pooled",
-    format="impression",
+    checkpoints="all",
+    formats=("impression",),
     title="Synthetic study",
     panels={"cardiomegaly": "Cardiomegaly", "edema": "Edema"},
     n_train_images=1200,
@@ -31,6 +33,9 @@ RECIPE = Recipe(
     font_pt=10,
     large_font_pt=11,
     dpi=50,
+)
+OVERLAY = dataclasses.replace(
+    RECIPE, name="figure_c", checkpoints="matched", formats=("impression", "keyword")
 )
 
 
@@ -56,11 +61,13 @@ def row(parameters: pd.DataFrame, concept: str, fmt: str = "impression") -> pd.S
 @pytest.mark.parametrize("fmt", ["impression", "keyword"])
 def test_plot_inputs_are_the_fit(fitted, fmt: str) -> None:
     parameters, predictions = fitted
-    shown = plotting.panels(parameters, predictions, dataclasses.replace(RECIPE, format=fmt))
+    shown = plotting.panels(parameters, predictions, dataclasses.replace(RECIPE, formats=(fmt,)))
     assert [p.title for p in shown] == ["Cardiomegaly (prev. 25.0%)", "Edema (prev. 12.5%)"]
-    for p in shown:
-        r = row(parameters, p.concept, fmt)
-        d = predictions[(predictions["format"] == fmt) & (predictions["concept"] == p.concept)]
+    for panel in shown:
+        (p,) = panel.series
+        assert p.format == fmt
+        r = row(parameters, panel.concept, fmt)
+        d = predictions[(predictions["format"] == fmt) & (predictions["concept"] == panel.concept)]
         np.testing.assert_array_equal(p.P, d["P"])
         np.testing.assert_array_equal(p.auroc, d["value"])
         np.testing.assert_array_equal(p.rung, d["rung"])
@@ -85,9 +92,9 @@ def test_plot_inputs_are_the_fit(fitted, fmt: str) -> None:
 
     cardiomegaly, edema = shown
     x_cross = float(row(parameters, "cardiomegaly", fmt)["x_cross"])
-    assert cardiomegaly.crossing == (10**x_cross, 0.8)
+    assert cardiomegaly.series[0].crossing == (10**x_cross, 0.8)
     assert cardiomegaly.reference == (0.8, 0.78, 0.82)
-    assert edema.crossing is None  # no reference for edema
+    assert edema.series[0].crossing is None  # no reference for edema
     assert edema.reference is None
 
 
@@ -103,8 +110,8 @@ def test_markers_off_the_axes_or_doubtful_are_left_out(fitted) -> None:
     is_cardiomegaly = parameters["concept"] == "cardiomegaly"
     parameters.loc[is_cardiomegaly, "crossing_status"] = "within_support|reconstruction_mismatch"
     cardiomegaly, edema = plotting.panels(parameters, predictions, RECIPE)
-    assert edema.inflection is None
-    assert cardiomegaly.crossing is None
+    assert edema.series[0].inflection is None
+    assert cardiomegaly.series[0].crossing is None
     assert cardiomegaly.reference == (0.8, 0.78, 0.82)  # the real AUROC is still drawn
 
 
@@ -117,7 +124,7 @@ def test_an_inflection_below_the_axes_is_left_out(fitted) -> None:
     recipe = dataclasses.replace(RECIPE, ylim=(0.55, 1.0))
     _, edema = plotting.panels(parameters, predictions, recipe)
     assert recipe.xlim_log10[0] <= row(parameters, "edema")["x0"] <= recipe.xlim_log10[1]
-    assert edema.inflection is None
+    assert edema.series[0].inflection is None
 
 
 def test_a_reference_off_the_axes_is_refused(fitted) -> None:
@@ -154,6 +161,38 @@ def test_rungs_need_a_share_and_one_full_set_count(fitted) -> None:
         plotting.panels(parameters, bad, RECIPE)
 
 
+def test_an_overlay_shows_each_formats_series(fitted) -> None:
+    alone = {
+        f: plotting.panels(*fitted, dataclasses.replace(RECIPE, formats=(f,)))
+        for f in OVERLAY.formats
+    }
+    for i, panel in enumerate(plotting.panels(*fitted, OVERLAY)):
+        first = alone["impression"][i]
+        assert (panel.concept, panel.title, panel.reference) == (
+            first.concept,
+            first.title,
+            first.reference,
+        )
+        assert [s.format for s in panel.series] == ["impression", "keyword"]
+        for s in panel.series:
+            (want,) = alone[s.format][i].series
+            for f in dataclasses.fields(plotting.Series):
+                np.testing.assert_equal(getattr(s, f.name), getattr(want, f.name))
+
+
+def test_an_overlay_needs_one_reference_and_one_full_set_count(fitted) -> None:
+    parameters, predictions = fitted
+    bad = parameters.copy()
+    bad.loc[(bad["format"] == "keyword") & (bad["concept"] == "cardiomegaly"), "reference"] = 0.81
+    with pytest.raises(ValueError, match=r"^cardiomegaly: the formats have different references$"):
+        plotting.panels(bad, predictions, OVERLAY)
+    bad = predictions.copy()
+    rung_0 = (bad["format"] == "keyword") & (bad["concept"] == "cardiomegaly") & (bad["rung"] == 0)
+    bad.loc[rung_0, "U"] += 1
+    with pytest.raises(ValueError, match=r"^cardiomegaly: the prevalence needs one rung-0 count U"):
+        plotting.panels(parameters, bad, OVERLAY)
+
+
 def by_gid(ax, gid: str) -> list:
     return [a for a in ax.get_children() if a.get_gid() == gid]
 
@@ -165,42 +204,43 @@ def test_drawn_artists_are_the_plot_inputs(figure, shown) -> None:
         "edema",
         "colour_bar",
     ]
-    for i, p in enumerate(shown):
-        ax = axes[p.concept]
-        assert ax.get_title() == p.title
+    for i, panel in enumerate(shown):
+        ax = axes[panel.concept]
+        (p,) = panel.series
+        assert ax.get_title() == panel.title
         assert ax.get_xscale() == "log"
         np.testing.assert_allclose(ax.get_xlim(), (10.0, 1e6), rtol=1e-12)
         assert ax.get_ylim() == (0.25, 1.0)
         shown_labels = [t.get_text() for t in ax.get_yticklabels() if t.get_visible()]
         assert bool(shown_labels) == (i == 0)  # AUROC values on the first column only
 
-        (points,) = by_gid(ax, "checkpoints")
+        (points,) = by_gid(ax, "checkpoints/impression")
         np.testing.assert_array_equal(points.get_offsets(), np.column_stack([p.P, p.auroc]))
         np.testing.assert_array_equal(points.get_array(), p.rung)
-        (fit,) = by_gid(ax, "fit")
+        (fit,) = by_gid(ax, "fit/impression")
         np.testing.assert_array_equal(fit.get_xdata(), p.fit[0])
         np.testing.assert_array_equal(fit.get_ydata(), p.fit[1])
-        lines = by_gid(ax, "extrapolated")
+        lines = by_gid(ax, "extrapolated/impression")
         assert len(lines) == len(p.extrapolated) == 2
         for line, (xs, ys) in zip(lines, p.extrapolated, strict=True):
             np.testing.assert_array_equal(line.get_xdata(), xs)
             np.testing.assert_array_equal(line.get_ydata(), ys)
-        (inflection,) = by_gid(ax, "inflection")
+        (inflection,) = by_gid(ax, "inflection/impression")
         assert (inflection.get_xdata()[0], inflection.get_ydata()[0]) == p.inflection
         (chance,) = by_gid(ax, "chance")
         assert list(chance.get_ydata()) == [richards.FLOOR] * 2
-        (note,) = by_gid(ax, "note")
+        (note,) = by_gid(ax, "note/impression")
         assert note.get_text() == p.note
 
     cardiomegaly, edema = axes["cardiomegaly"], axes["edema"]
-    (crossing,) = by_gid(cardiomegaly, "crossing")
-    assert (crossing.get_xdata()[0], crossing.get_ydata()[0]) == shown[0].crossing
+    (crossing,) = by_gid(cardiomegaly, "crossing/impression")
+    assert (crossing.get_xdata()[0], crossing.get_ydata()[0]) == shown[0].series[0].crossing
     (line,) = by_gid(cardiomegaly, "reference")
     assert list(line.get_ydata()) == [0.8, 0.8]
     (ci,) = by_gid(cardiomegaly, "ci")
     y = ci.get_patch_transform().transform(ci.get_path().vertices)[:, 1]  # data units
     assert (y.min(), y.max()) == pytest.approx((0.78, 0.82), abs=1e-12)
-    assert not any(by_gid(edema, gid) for gid in ("crossing", "reference", "ci"))
+    assert not any(by_gid(edema, gid) for gid in ("crossing/impression", "reference", "ci"))
 
     bar = axes["colour_bar"]
     assert [t.get_text() for t in bar.get_yticklabels()] == ["100%", "50%", "25%", "12.5%"]
@@ -209,6 +249,30 @@ def test_drawn_artists_are_the_plot_inputs(figure, shown) -> None:
     assert figure.get_suptitle() == "Synthetic study"
     (legend,) = figure.legends
     assert tuple(t.get_text() for t in legend.get_texts()) == plotting.LEGEND
+
+
+def test_an_overlay_draws_each_format_in_its_own_style(fitted) -> None:
+    shown = plotting.panels(*fitted, OVERLAY)
+    figure = plotting.draw(shown, OVERLAY)
+    visible = [ax for ax in figure.axes if ax.get_visible()]
+    assert [ax.get_gid() for ax in visible] == list(OVERLAY.panels)  # the colour bar is for rungs
+    for panel, ax in zip(shown, visible, strict=True):
+        gids = [a.get_gid() for a in ax.get_children() if a.get_gid()]
+        assert not [g for g in gids if g.startswith("note")]
+        for s in panel.series:
+            colour = plotting.FORMAT_COLOUR[s.format]
+            (points,) = by_gid(ax, f"checkpoints/{s.format}")
+            np.testing.assert_array_equal(points.get_offsets(), np.column_stack([s.P, s.auroc]))
+            assert points.get_array() is None  # one colour per format, not by rung
+            assert mcolors.to_hex(points.get_facecolor()[0]) == colour.lower()
+            (fit,) = by_gid(ax, f"fit/{s.format}")
+            np.testing.assert_array_equal(fit.get_ydata(), s.fit[1])
+            assert fit.get_color() == colour
+        styles = [by_gid(ax, f"fit/{f}")[0].get_linestyle() for f in OVERLAY.formats]
+        assert styles == ["-", "--"]
+    (legend,) = figure.legends
+    labels = [t.get_text() for t in legend.get_texts()]
+    assert labels == ["Impression", "Keyword", *plotting.LEGEND[2:]]
 
 
 def test_save_writes_a_png_and_a_pdf_that_repeats(figure, tmp_path: Path) -> None:
@@ -231,15 +295,15 @@ def test_save_does_not_log_font_embedding_noise(figure, tmp_path: Path, caplog) 
     assert fonttools.level == level  # restored for the rest of the process
 
 
-def test_the_paper_recipe_loads() -> None:
+def test_the_paper_recipes_load() -> None:
     recipes = plotting.load_recipes(REPO / "experiments" / "midl2027" / "figures.yaml")
-    assert list(recipes) == ["figure_a"]
-    a = recipes["figure_a"]
-    assert (a.model, a.format, a.columns, a.n_train_images) == (
+    assert list(recipes) == ["figure_a", "figure_c"]
+    a, c = recipes["figure_a"], recipes["figure_c"]
+    assert (a.model, a.checkpoints, a.formats) == ("richards_pooled", "all", ("impression",))
+    assert (c.model, c.checkpoints, c.formats) == (
         "richards_pooled",
-        "impression",
-        3,
-        384476,
+        "matched",
+        ("impression", "keyword"),
     )
     assert list(a.panels) == [
         "no_finding",
@@ -252,13 +316,17 @@ def test_the_paper_recipe_loads() -> None:
         "pneumonia",
         "emphysema",
     ]
-    assert isinstance(a.size_in, tuple)
+    assert c.panels == a.panels
+    for r in (a, c):
+        assert (r.columns, r.n_train_images) == (3, 384476)
+        assert isinstance(r.size_in, tuple)
 
 
 GOOD = """\
 f:
   model: richards_pooled
-  format: impression
+  checkpoints: all
+  formats: [impression]
   title: T
   panels: {cardiomegaly: Cardiomegaly}
   n_train_images: 1200
@@ -278,7 +346,12 @@ f:
         (GOOD + "  colour: red\n", r"f: missing keys \[\], unknown keys \['colour'\]"),
         (GOOD.replace("  dpi: 50\n", ""), r"f: missing keys \['dpi'\]"),
         (GOOD + "  dpi: 60\n", r"figures\.yaml: repeated key\(s\) \['dpi'\]"),
-        (GOOD.replace("format: impression", "format: labels"), "f: format must be one of"),
+        (GOOD.replace("[impression]", "[labels]"), r"f: formats must be distinct, from \['imp"),
+        (GOOD.replace("[impression]", "[impression, impression]"), "f: formats must be distinct"),
+        (GOOD.replace("[impression]", "[]"), "f: formats must be distinct"),
+        (GOOD.replace("[impression]", "impression"), "f: formats must be distinct"),
+        (GOOD.replace("[impression]", "[[impression]]"), "f: formats must be distinct"),
+        (GOOD.replace("checkpoints: all", "checkpoints: some"), "f: checkpoints must be one of"),
         (GOOD.replace("{cardiomegaly: Cardiomegaly}", "{}"), "f: panels must map"),
         ("[]\n", "expected a mapping of figure name to recipe"),
         (GOOD.replace("columns: 1", "columns: 0"), "f: columns must be a positive integer$"),
