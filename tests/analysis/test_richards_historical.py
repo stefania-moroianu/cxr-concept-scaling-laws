@@ -26,9 +26,17 @@ FORMATS = ("impression", "keyword")
 LABELS = (0, 4, 3, 2, 26, 15, 21, 18, 6, 13)  # the order the historical config lists them
 OCT30_STATUS = {"in_range": "within_support", "extrapolated_high": "extrapolated_above_support"}
 
-# The December fit is the same algorithm: on Linux the refit equals it exactly, and other
-# platforms differ by ~1e-13. TOL leaves room for that and nothing else.
-TOL = 1e-9
+# The December fit is the same algorithm, so the refit differs from it only by rounding: on the
+# Linux machine that made it, the refit equals it exactly. Another libm or LAPACK makes the
+# optimizer stop at a slightly different point where the minimum is flat. Changing one last bit
+# in the curve, its Jacobian or the starts moves k and nu of seven curves by up to 4.3e-7
+# relative and the curves by up to 9.7e-9. The objectives agree within 1.9e-13 relative, and no
+# selected start, bound flag or crossing status changes. The tolerances leave ~10x room above
+# that.
+DEC_CURVE_ATOL = 1e-7  # fitted curves and predictions
+DEC_PARAM_RTOL = 1e-5  # parameters and the values derived from them
+DEC_OBJECTIVE_RTOL = 1e-10
+DEC_SUMMARY_ATOL = 1e-8  # rmse and r2
 # The October 30 fit used other starts and tolerances. k and nu are weakly determined: the fits
 # differ by up to 1.5e-5 (k) and 2.9e-5 (nu) relative, the curves by 5.9e-7, the objectives by
 # 2.4e-11 relative and r2 by 8.4e-8.
@@ -111,23 +119,23 @@ def test_fit_reproduces_the_december_fit(fits, december, fmt, label) -> None:
     ref = december.loc[(fmt, label)]
     got, want = params(f), params(ref)
     assert f["n_obs"] == ref["n_obs"]
-    assert curve_diff(got, want, (f["x_min"], f["x_max"])) <= TOL
+    assert curve_diff(got, want, (f["x_min"], f["x_max"])) <= DEC_CURVE_ATOL
     for p in R.PARAMS:
-        assert got[p] == pytest.approx(want[p], rel=TOL)
-    assert f["objective"] == pytest.approx(ref["huber_objective"], rel=TOL)
-    assert f["rmse"] == pytest.approx(ref["rmse"], abs=TOL)
-    assert f["r2"] == pytest.approx(ref["r2"], abs=TOL)
+        assert got[p] == pytest.approx(want[p], rel=DEC_PARAM_RTOL)
+    assert f["objective"] == pytest.approx(ref["huber_objective"], rel=DEC_OBJECTIVE_RTOL)
+    assert f["rmse"] == pytest.approx(ref["rmse"], abs=DEC_SUMMARY_ATOL)
+    assert f["r2"] == pytest.approx(ref["r2"], abs=DEC_SUMMARY_ATOL)
     assert flags(f["bound_flags"]) == flags(ref["bound_flags"])
     mu = R.value_at_inflection(got["H"], got["nu"])
-    assert mu == pytest.approx(ref["mu_at_inflection"], abs=TOL)
+    assert mu == pytest.approx(ref["mu_at_inflection"], rel=DEC_PARAM_RTOL)
     slope = R.max_slope_per_decade(got["H"], got["k"], got["nu"])
-    assert slope == pytest.approx(ref["max_slope_per_decade"], rel=TOL)
+    assert slope == pytest.approx(ref["max_slope_per_decade"], rel=DEC_PARAM_RTOL)
     assert f["selected_start"] == ref["selected_start_index"]
     assert f["n_valid_starts"] == ref["n_valid_starts"]
     # where the curve reaches the real-image AUROC
     assert f["reference"] == ref["real_reference_auroc"]
     assert f["crossing_status"] == ref["crossing_status"]
-    assert f["x_cross"] == pytest.approx(ref["x_cross"], rel=TOL, nan_ok=True)
+    assert f["x_cross"] == pytest.approx(ref["x_cross"], rel=DEC_PARAM_RTOL, nan_ok=True)
 
 
 def test_predictions_reproduce_the_december_fit(fits, artifact) -> None:
@@ -137,7 +145,7 @@ def test_predictions_reproduce_the_december_fit(fits, artifact) -> None:
     for (fmt, label), d in got.groupby(["format", "label_idx"]):
         p = pred[(pred["format"] == fmt) & (pred["label_idx"] == label)]
         assert list(p["checkpoint_id"]) == list(d["checkpoint_id"])
-        np.testing.assert_allclose(d["fitted"], p["auroc_fitted"], rtol=0, atol=TOL)
+        np.testing.assert_allclose(d["fitted"], p["auroc_fitted"], rtol=0, atol=DEC_CURVE_ATOL)
 
 
 @pytest.mark.parametrize("label", LABELS)

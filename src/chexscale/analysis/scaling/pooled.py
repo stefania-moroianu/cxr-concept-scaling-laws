@@ -30,10 +30,11 @@ def fit(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Fit one curve per format and concept; return (parameters, predictions).
 
-    Each curve's observations are ordered by rung and step, as in the paper's fits, so results
-    are reproducible to the last bit. With a reference table, each curve's crossing of the
-    reference value is located and classified. A curve that cannot be fitted stops the run, and
-    the error names it.
+    Each curve's observations are ordered by rung and step, as in the paper's fits, so a rerun
+    with the same math libraries reproduces the results to the last bit. Other libraries round
+    differently, and weakly determined parameters can then move by ~1e-7 relative. With a
+    reference table, each curve's crossing of the reference value is located and classified. A
+    curve that cannot be fitted stops the run, and the error names it.
     """
     obs = CHECKPOINT_OBSERVATIONS.validate(checkpoints)
     selection = (obs["metric"] == metric) & (obs["encoder"] == encoder) & (obs["group"] == group)
