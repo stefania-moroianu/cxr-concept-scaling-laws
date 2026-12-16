@@ -66,6 +66,16 @@ draws the paper's Figures A and C from them. Set up the environment first (above
    make fit CHECKPOINTS=matched OUT=<folder>
    ```
 
+   To score a fit on rungs it never saw, fit all but rungs 1, 4 and 7 into another folder. Besides
+   the files above it writes `heldout.csv` (the curve at each held-out observation, and whether
+   that observation lies within the fitted ones' range of U, range of P and joint hull),
+   `cells.csv` (RMSE per format, concept and held-out rung) and `macro_rmse.csv` (per format, the
+   root mean square of the cell RMSEs over the 9 published concepts).
+
+   ```bash
+   make fit CHECKPOINTS=train OUT=<folder>
+   ```
+
 6. Draw the figures of a fit into another new or empty folder: Figure A from the fit of all
    checkpoints, Figure C from the matched one. Each figure gets `<figure>.png`, `<figure>.pdf` and
    `<figure>.json` (inputs, recipe, font, versions). The panels, order and sizes are in

@@ -8,8 +8,11 @@ import pandas as pd
 import pytest
 
 from chexscale.core.artifacts import (
+    CELLS,
     CHECKPOINT_OBSERVATIONS,
     EXPOSURE,
+    HELDOUT,
+    MACRO_RMSE,
     PREDICTIONS,
     REFERENCE,
     RICHARDS_PARAMETERS,
@@ -102,6 +105,25 @@ def predictions_table() -> pd.DataFrame:
     )
 
 
+def heldout_table() -> pd.DataFrame:
+    return predictions_table().assign(
+        P=[250, 125], in_U_range=[True, False], in_P_range=[True, True], in_joint_hull=False
+    )
+
+
+def cells_table() -> pd.DataFrame:
+    return pd.DataFrame(
+        {"format": "impression", "concept": ["cardiomegaly", "edema"], "rung": [1, 1]}
+        | {"n": [25, 20], "rmse": [0.031, 0.053]}
+    )
+
+
+def macro_rmse_table() -> pd.DataFrame:
+    return pd.DataFrame(
+        {"format": ["impression", "keyword"], "n_cells": [27, 27], "macro_rmse": [0.043, 0.052]}
+    )
+
+
 TABLES: list[tuple[Contract, Callable[[], pd.DataFrame]]] = [
     (RUN_OBSERVATIONS, run_table),
     (CHECKPOINT_OBSERVATIONS, checkpoint_table),
@@ -109,6 +131,9 @@ TABLES: list[tuple[Contract, Callable[[], pd.DataFrame]]] = [
     (REFERENCE, reference_table),
     (RICHARDS_PARAMETERS, parameters_table),
     (PREDICTIONS, predictions_table),
+    (HELDOUT, heldout_table),
+    (CELLS, cells_table),
+    (MACRO_RMSE, macro_rmse_table),
 ]
 IDS = [c.name for c, _ in TABLES]
 
@@ -210,6 +235,12 @@ def test_run_table_is_not_a_checkpoint_table() -> None:
 def test_bad_values_are_named(column: str, values: list, message: str) -> None:
     with pytest.raises(ContractError, match=f"exposure: .*{message}"):
         EXPOSURE.validate(exposure_table().assign(**{column: values}))
+
+
+@pytest.mark.parametrize("values", [[1, 0], ["True", "False"], [True, None]])
+def test_flags_must_be_bools(values: list) -> None:
+    with pytest.raises(ContractError, match="heldout: column 'in_P_range': "):
+        HELDOUT.validate(heldout_table().assign(in_P_range=values))
 
 
 def test_duplicate_key_is_refused() -> None:

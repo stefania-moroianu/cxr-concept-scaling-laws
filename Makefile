@@ -11,7 +11,8 @@ RUN  := $(UV) run --locked
 DATA ?= $(HOME)/data/cxr-concept-scaling-research-artifacts
 # The dataset revision the release tests were verified against.
 REVISION ?= e0c602b3329e65f26cfea8165049e25223bf832e
-# Which checkpoints `make fit` uses: all, or matched (those both formats reached; Figure C).
+# Which checkpoints `make fit` uses: all; matched (those both formats reached; Figure C); or
+# train (all but rungs 1, 4 and 7, which are then predicted and scored).
 CHECKPOINTS ?= all
 
 help:            ## list targets

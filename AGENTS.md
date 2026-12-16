@@ -11,8 +11,11 @@ each radiographic concept as training exposure grows.
 - `src/chexscale/analysis/scaling/`: the Richards fit (`models/richards.py`), the multistart
   least-squares engine it runs on (`engine.py`), and the pooled fits from contract tables, one
   curve per format and concept (`pooled.py`).
-- `src/chexscale/analysis/select.py`: which checkpoints a fit uses: all, or `matched`, those at a
-  rung and step every format reached.
+- `src/chexscale/analysis/select.py`: which checkpoints a fit uses (all; `matched`, those at a
+  rung and step every format reached; `train`, all but the held-out rungs), and the published
+  concepts.
+- `src/chexscale/analysis/heldout.py`: scores of a fit on the held-out rungs: support flags,
+  per-cell RMSE and MacroRMSE.
 - `src/chexscale/analysis/plotting.py`: figures drawn from a saved fit; recipes (panels, order,
   sizes) in `experiments/midl2027/figures.yaml`.
 - `src/chexscale/cli.py`: the `chexscale` command.
@@ -33,7 +36,8 @@ each radiographic concept as training exposure grows.
 - `make fit OUT=<folder>`: the pooled Richards fits (`chexscale fit`) of the folder that
   `locations.yaml` lists as `observations`; writes `parameters.csv`, `predictions.csv` and
   `manifest.json` into a new or empty OUT. `CHECKPOINTS=matched` fits the matched checkpoints
-  only (Figure C).
+  only (Figure C); `CHECKPOINTS=train` fits all but rungs 1, 4 and 7, and also writes the fit's
+  scores on them (`heldout.csv`, `cells.csv`, `macro_rmse.csv`).
 - `make plot FIT=<fit folder> OUT=<folder>`: the figures in `experiments/midl2027/figures.yaml`
   whose `model` and `checkpoints` are that fit's, drawn from it (`chexscale plot`).
 - `make format`: apply ruff fixes and formatting.
@@ -47,6 +51,8 @@ each radiographic concept as training exposure grows.
 - A checkpoint's seeds are generation replicates, not training runs. Fits use checkpoint-level
   observations (seeds averaged, `n_seeds` kept). Never count seeds as independent points.
 - A change that moves a published number needs the maintainer's sign-off.
+- In a held-out fit, rungs 1, 4 and 7 never enter the fit; only its predictions are scored on
+  them. MacroRMSE covers the published 9 concepts unless a caller names others.
 - Plotting reads a saved fit and never refits. Plot tests compare the plot inputs and the drawn
   artists (found by gid), never pixels.
 - No absolute paths. Code names artifacts by ID; the untracked `locations.yaml` (template:

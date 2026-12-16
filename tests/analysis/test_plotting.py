@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from matplotlib import colors as mcolors
 
-from chexscale.analysis import plotting
+from chexscale.analysis import plotting, select
 from chexscale.analysis.plotting import Recipe
 from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
@@ -316,6 +316,7 @@ def test_the_paper_recipes_load() -> None:
         "pneumonia",
         "emphysema",
     ]
+    assert tuple(a.panels) == select.PUBLISHED
     assert c.panels == a.panels
     for r in (a, c):
         assert (r.columns, r.n_train_images) == (3, 384476)

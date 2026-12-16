@@ -16,6 +16,29 @@ from chexscale.core.artifacts import (
 )
 
 JOIN = ["checkpoint_id", "concept"]
+COLUMNS = ["format", "concept", "checkpoint_id", "rung", "U", "P", "value"]  # of the predictions
+ORDER = ["rung", "step", "checkpoint_id"]
+
+
+def _joined(
+    checkpoints: pd.DataFrame, exposure: pd.DataFrame, metric: str, encoder: str, group: str
+) -> pd.DataFrame:
+    """The selected observations, each with its exposure."""
+    obs = CHECKPOINT_OBSERVATIONS.validate(checkpoints)
+    selection = (obs["metric"] == metric) & (obs["encoder"] == encoder) & (obs["group"] == group)
+    obs = obs[selection]
+    if obs.empty:
+        raise ValueError(f"no checkpoint observations for {metric}/{encoder}/{group}")
+    outside = ~obs["value"].between(0.0, 1.0)
+    if outside.any():
+        example = obs.loc[outside, [*JOIN, "value"]].iloc[0].to_dict()
+        raise ValueError(f"{int(outside.sum())} AUROC values outside [0, 1], e.g. {example}")
+    data = EXPOSURE.validate(exposure).merge(obs, on=JOIN, how="right", indicator=True)
+    unexposed = data["_merge"] != "both"
+    if unexposed.any():
+        example = data.loc[unexposed, JOIN].iloc[0].to_dict()
+        raise ValueError(f"{int(unexposed.sum())} observations have no exposure, e.g. {example}")
+    return data
 
 
 def fit(
@@ -36,20 +59,7 @@ def fit(
     reference table, each curve's crossing of the reference value is located and classified. A
     curve that cannot be fitted stops the run, and the error names it.
     """
-    obs = CHECKPOINT_OBSERVATIONS.validate(checkpoints)
-    selection = (obs["metric"] == metric) & (obs["encoder"] == encoder) & (obs["group"] == group)
-    obs = obs[selection]
-    if obs.empty:
-        raise ValueError(f"no checkpoint observations for {metric}/{encoder}/{group}")
-    outside = ~obs["value"].between(0.0, 1.0)
-    if outside.any():
-        example = obs.loc[outside, [*JOIN, "value"]].iloc[0].to_dict()
-        raise ValueError(f"{int(outside.sum())} AUROC values outside [0, 1], e.g. {example}")
-    data = EXPOSURE.validate(exposure).merge(obs, on=JOIN, how="right", indicator=True)
-    unexposed = data["_merge"] != "both"
-    if unexposed.any():
-        example = data.loc[unexposed, JOIN].iloc[0].to_dict()
-        raise ValueError(f"{int(unexposed.sum())} observations have no exposure, e.g. {example}")
+    data = _joined(checkpoints, exposure, metric, encoder, group)
     refs = {}
     if reference is not None:
         ref = REFERENCE.validate(reference)
@@ -59,7 +69,7 @@ def fit(
 
     parameters, predictions = [], []
     for (fmt, concept), d in data.groupby(["format", "concept"], sort=True):
-        d = d.sort_values(["rung", "step", "checkpoint_id"], kind="mergesort")
+        d = d.sort_values(ORDER, kind="mergesort")
         P = d["P"].to_numpy()
         try:
             f = richards.fit(P, d["value"].to_numpy(), settings)
@@ -78,9 +88,31 @@ def fit(
             | {"reference": c.tau, "reference_ci_lo": r["ci_lo"], "reference_ci_hi": r["ci_hi"]}
             | {"crossing_status": c.status, "x_cross": c.x}
         )
-        columns = ["format", "concept", "checkpoint_id", "rung", "U", "P", "value"]
-        predictions.append(d[columns].assign(fitted=f.predict(P)))
+        predictions.append(d[COLUMNS].assign(fitted=f.predict(P)))
     return (
         RICHARDS_PARAMETERS.validate(pd.DataFrame(parameters)),
         PREDICTIONS.validate(pd.concat(predictions, ignore_index=True)),
     )
+
+
+def predict(
+    parameters: pd.DataFrame,
+    checkpoints: pd.DataFrame,
+    exposure: pd.DataFrame,
+    *,
+    metric: str = "auroc_panel",
+    encoder: str = "panel",
+    group: str = "all",
+) -> pd.DataFrame:
+    """Each fitted curve's value at the selected observations, such as those of rungs it was not
+    fitted to; ordered as `fit` orders its own."""
+    params = RICHARDS_PARAMETERS.validate(parameters).set_index(["format", "concept"])
+    data = _joined(checkpoints, exposure, metric, encoder, group)
+    predictions = []
+    for (fmt, concept), d in data.groupby(["format", "concept"], sort=True):
+        if (fmt, concept) not in params.index:
+            raise ValueError(f"{fmt}/{concept}: not in the fit")
+        p = {q: float(params.loc[(fmt, concept), q]) for q in richards.PARAMS}
+        d = d.sort_values(ORDER, kind="mergesort")
+        predictions.append(d[COLUMNS].assign(fitted=richards.curve_at_exposure(d["P"], **p)))
+    return PREDICTIONS.validate(pd.concat(predictions, ignore_index=True))

@@ -60,3 +60,17 @@ def test_tables_are_validated() -> None:
         select.matched(obs, exposure.drop(columns="P"))
     with pytest.raises(ContractError, match=r"checkpoint_observations: missing column"):
         select.matched(obs.drop(columns="value"), exposure)
+
+
+def test_split_holds_out_whole_rungs() -> None:
+    obs, exposure = study()
+    (train_obs, train), (test_obs, test) = select.split(obs, exposure, held_out=(1, 3))
+    assert (set(train["rung"]), set(test["rung"])) == ({0, 2}, {1, 3})
+    both = pd.concat([train, test]).sort_index()
+    pd.testing.assert_frame_equal(both, exposure, check_exact=True)
+    for o, e in ((train_obs, train), (test_obs, test)):
+        assert sorted(zip(o["checkpoint_id"], o["concept"], strict=True)) == sorted(
+            zip(e["checkpoint_id"], e["concept"], strict=True)
+        )
+    with pytest.raises(ValueError, match=r"^no checkpoints at the held-out rungs \[7\]$"):
+        select.split(obs, exposure, held_out=(7,))

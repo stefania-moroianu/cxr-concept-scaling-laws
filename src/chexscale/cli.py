@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from chexscale.analysis import plotting, select
+from chexscale.analysis import heldout, plotting, select
 from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
 from chexscale.core import locations
@@ -101,23 +101,36 @@ def fit(locations_file: Path, out: Path, checkpoints: str = "all") -> None:
     folder = locations.load(locations_file.expanduser())[OBSERVATIONS]
     hashes = _input_hashes(folder)
     observations, exposure, reference = (read_csv(folder / name) for name in INPUTS)
+    held_out = None
     if checkpoints == "matched":
         observations, exposure = select.matched(observations, exposure)
+    elif checkpoints == "train":
+        (observations, exposure), held_out = select.split(observations, exposure)
     settings = richards.Settings()
     parameters, predictions = pooled.fit(
         observations, exposure, reference, settings=settings, **SELECTION
     )
+    tables = {"parameters.csv": parameters, "predictions.csv": predictions}
     manifest = {
         "model": "richards_pooled",
         "checkpoints": checkpoints,
         "selection": SELECTION,
         "settings": dataclasses.asdict(settings),
         "inputs": {OBSERVATIONS: hashes},
-    } | _provenance()
+    }
+    if held_out is not None:
+        scored = pooled.predict(parameters, *held_out, **SELECTION)
+        scored = heldout.support(predictions, scored)
+        cells = heldout.cells(scored)
+        tables |= {"heldout.csv": scored, "cells.csv": cells}
+        tables["macro_rmse.csv"] = heldout.macro_rmse(cells, select.PUBLISHED)
+        manifest |= {"held_out_rungs": list(select.HELD_OUT)}
+        manifest |= {"macro_rmse_concepts": list(select.PUBLISHED)}
+    manifest |= _provenance()
 
     def write(folder: Path) -> None:
-        parameters.to_csv(folder / "parameters.csv", index=False)
-        predictions.to_csv(folder / "predictions.csv", index=False)
+        for name, table in tables.items():
+            table.to_csv(folder / name, index=False)
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
     _write_into(out, write)
@@ -167,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
         "fit",
         help="fit the pooled Richards curves and write the results",
         description="Fit the pooled Richards curves to the `observations` artifact listed in the "
-        "locations file; write parameters.csv, predictions.csv and manifest.json.",
+        "locations file; write parameters.csv, predictions.csv and manifest.json, and with "
+        "--checkpoints train also heldout.csv, cells.csv and macro_rmse.csv.",
     )
     f.add_argument(
         "--locations",
@@ -179,7 +193,9 @@ def main(argv: list[str] | None = None) -> int:
         "--checkpoints",
         choices=select.CHECKPOINTS,
         default="all",
-        help="all checkpoints (default), or only those at a rung and step both formats reached",
+        help="all checkpoints (default); matched: those at a rung and step both formats reached; "
+        f"train: all but rungs {', '.join(map(str, select.HELD_OUT))}, which are then predicted "
+        "and scored",
     )
     f.add_argument("--out", type=Path, required=True, help="new or empty folder for the results")
     p = commands.add_parser(

@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 
 from chexscale import cli
-from chexscale.analysis import plotting, select
+from chexscale.analysis import plotting
 from chexscale.analysis.scaling.models import richards as R
 from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
 from chexscale.core.io import read_csv
@@ -75,7 +75,7 @@ def outputs(artifact, tmp_path_factory) -> dict[str, tuple[pd.DataFrame, pd.Data
     """`chexscale fit` outputs (parameters, predictions) by checkpoint selection."""
     artifact("observations")  # fails unless listed
     out = {}
-    for checkpoints in select.CHECKPOINTS:
+    for checkpoints in ("all", "matched"):
         folder = tmp_path_factory.mktemp(f"fit_{checkpoints}")
         cmd = ["fit", "--locations", str(LOCATIONS), "--checkpoints", checkpoints]
         assert cli.main([*cmd, "--out", str(folder)]) == 0
@@ -197,7 +197,7 @@ def test_fit_matches_the_oct30_fit(fits, oct30, checkpoints, fmt, fit_set, label
 def test_matching_keeps_every_keyword_checkpoint(outputs) -> None:
     """Every keyword checkpoint has an impression twin, so the keyword fits are unchanged."""
     for i, table in enumerate(("parameters", "predictions")):
-        full, matched = (outputs[c][i] for c in select.CHECKPOINTS)
+        full, matched = outputs["all"][i], outputs["matched"][i]
         full, matched = (
             t[t["format"] == "keyword"].reset_index(drop=True) for t in (full, matched)
         )

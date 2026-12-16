@@ -14,10 +14,10 @@ import pytest
 import yaml
 
 from chexscale import cli
-from chexscale.analysis import plotting
+from chexscale.analysis import heldout, plotting, select
 from chexscale.analysis.scaling import pooled
 from chexscale.analysis.scaling.models import richards
-from chexscale.core.artifacts import PREDICTIONS, RICHARDS_PARAMETERS
+from chexscale.core.artifacts import CELLS, HELDOUT, MACRO_RMSE, PREDICTIONS, RICHARDS_PARAMETERS
 from chexscale.core.io import read_csv, sha256
 from tests.analysis.test_plotting import OVERLAY, RECIPE
 from tests.analysis.test_pooled import reference, study
@@ -118,11 +118,48 @@ def test_a_matched_fit_uses_only_the_checkpoints_both_formats_reached(
     assert json.loads((out / "manifest.json").read_text())["checkpoints"] == "matched"
 
 
+def test_a_train_fit_scores_the_held_out_rungs(
+    observations: Path, tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(select, "PUBLISHED", ("cardiomegaly", "edema"))  # the study's concepts
+    out = tmp_path / "fits"
+    assert run(tmp_path, out, "--checkpoints", "train") == 0
+    assert sorted(p.name for p in out.iterdir()) == [
+        "cells.csv",
+        "heldout.csv",
+        "macro_rmse.csv",
+        "manifest.json",
+        "parameters.csv",
+        "predictions.csv",
+    ]
+
+    train, test = select.split(*study())  # the study has rungs 0-3: rung 1 is held out
+    parameters, predictions = pooled.fit(*train, reference())
+    scored = heldout.support(predictions, pooled.predict(parameters, *test))
+    cells = heldout.cells(scored)
+    assert (set(predictions["rung"]), set(scored["rung"])) == ({0, 2, 3}, {1})
+    for name, contract, want in (
+        ("parameters.csv", RICHARDS_PARAMETERS, parameters),
+        ("predictions.csv", PREDICTIONS, predictions),
+        ("heldout.csv", HELDOUT, scored),
+        ("cells.csv", CELLS, cells),
+        ("macro_rmse.csv", MACRO_RMSE, heldout.macro_rmse(cells, ["cardiomegaly", "edema"])),
+    ):
+        got = contract.validate(read_csv(out / name))
+        pd.testing.assert_frame_equal(got, want, check_exact=True, obj=name)
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["checkpoints"] == "train"
+    assert manifest["held_out_rungs"] == [1, 4, 7]
+    assert manifest["macro_rmse_concepts"] == ["cardiomegaly", "edema"]
+
+
 def test_unknown_checkpoints_are_refused(tmp_path: Path, capsys) -> None:
     with pytest.raises(SystemExit):
         run(tmp_path, tmp_path / "fits", "--checkpoints", "some")
     assert "invalid choice: 'some'" in capsys.readouterr().err
-    with pytest.raises(ValueError, match=r"checkpoints must be one of \['all', 'matched'\]"):
+    with pytest.raises(
+        ValueError, match=r"checkpoints must be one of \['all', 'matched', 'train'\]"
+    ):
         cli.fit(tmp_path / "locations.yaml", tmp_path / "fits", "some")
     assert not (tmp_path / "fits").exists()
 

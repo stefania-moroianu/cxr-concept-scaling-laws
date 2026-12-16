@@ -207,3 +207,17 @@ def test_a_curve_that_cannot_be_fitted_is_named() -> None:
     settings = dataclasses.replace(R.Settings(), nu=(1.0, 1.0))  # empty bounds: every start fails
     with pytest.raises(ValueError, match="impression/cardiomegaly: no valid fit from any of 136"):
         pooled.fit(*study(), settings=settings)
+
+
+def test_predict_gives_the_fitted_values(fitted) -> None:
+    parameters, predictions = fitted
+    obs, exposure = study()
+    got = pooled.predict(parameters, obs.iloc[::-1], exposure.iloc[::-1])  # ordered as fit orders
+    pd.testing.assert_frame_equal(got, predictions, check_exact=True)
+
+
+def test_predict_needs_each_curve(fitted) -> None:
+    parameters, _ = fitted
+    kept = (parameters["format"] != "keyword") | (parameters["concept"] != "edema")
+    with pytest.raises(ValueError, match=r"^keyword/edema: not in the fit$"):
+        pooled.predict(parameters[kept], *study())

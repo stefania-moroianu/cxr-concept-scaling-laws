@@ -29,7 +29,7 @@ class ContractError(ValueError):
 @dataclass(frozen=True)
 class Column:
     name: str
-    kind: Literal["str", "int", "float"]
+    kind: Literal["str", "int", "float", "bool"]
     nullable: bool = False
 
 
@@ -82,6 +82,10 @@ def _coerce(s: pd.Series, col: Column) -> pd.Series:
         # where an empty column reads as float.
         s = s.astype(object)
         return s.where(s.notna(), np.nan).astype(_STR)
+    if col.kind == "bool":
+        if len(s) and not types.is_bool_dtype(s):
+            raise ContractError(f"expected bool, got dtype {s.dtype}")
+        return s.astype(bool)
     if n_null == len(s):  # an empty table, or e.g. value_sd when every checkpoint has one seed
         return s.astype("int64" if col.kind == "int" else "float64")
     numeric = types.is_integer_dtype(s) or (col.kind == "float" and types.is_float_dtype(s))
@@ -265,7 +269,7 @@ RICHARDS_PARAMETERS = Contract(
     checks=(_identifiers("format", "concept"),),
 )
 
-# A fitted curve's value at each observation it was fitted to.
+# A fitted curve's value at observations, usually those it was fitted to.
 PREDICTIONS = Contract(
     name="predictions",
     columns=(
@@ -280,4 +284,41 @@ PREDICTIONS = Contract(
     ),
     key=("checkpoint_id", "concept"),
     checks=(_identifiers("format", "concept"),),
+)
+
+# A fitted curve's value at each observation of the rungs it was not fitted to, and whether the
+# observation lies within the fitted ones of its format and concept: in their range of log10 U, in
+# their range of log10 P, and in the convex hull of their (log10 U, log10 P).
+HELDOUT = Contract(
+    name="heldout",
+    columns=(
+        *PREDICTIONS.columns,
+        Column("in_U_range", "bool"),
+        Column("in_P_range", "bool"),
+        Column("in_joint_hull", "bool"),
+    ),
+    key=PREDICTIONS.key,
+    checks=PREDICTIONS.checks,
+)
+
+# The held-out error of each format, concept and held-out rung: n observations and their RMSE.
+CELLS = Contract(
+    name="cells",
+    columns=(
+        Column("format", "str"),
+        Column("concept", "str"),
+        Column("rung", "int"),
+        Column("n", "int"),
+        Column("rmse", "float"),
+    ),
+    key=("format", "concept", "rung"),
+    checks=(_identifiers("format", "concept"),),
+)
+
+# Per format: the root mean square of the cell RMSEs over the scored concepts and held-out rungs.
+MACRO_RMSE = Contract(
+    name="macro_rmse",
+    columns=(Column("format", "str"), Column("n_cells", "int"), Column("macro_rmse", "float")),
+    key=("format",),
+    checks=(_identifiers("format"),),
 )
