@@ -1,0 +1,72 @@
+# environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# per-machine artifact locations (template: locations.example.yaml)
+locations.yaml
+
+# local secrets
+.env
+.env.*
+!.env.example
+.netrc
+.git-credentials
+*.pem
+*.key
+
+# data, tables, arrays, weights, images, documents and archives: never committed. The guard
+# blocks these types too; a maintainer-approved file is listed in tests/structure/allowed_files.txt
+# and added with `git add -f`.
+data/
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.arrow
+*.jsonl
+*.ndjson
+*.xlsx
+*.sqlite
+*.db
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.mat
+*.nii
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.onnx
+*.pkl
+*.pickle
+*.joblib
+*.dcm
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.tif
+*.tiff
+*.bmp
+*.svg
+*.pdf
+*.tar
+*.zip
+*.gz
+*.tgz
+*.bz2
+*.xz
+*.7z
+*.zst

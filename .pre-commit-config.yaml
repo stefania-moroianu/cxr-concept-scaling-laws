@@ -1,0 +1,32 @@
+# Install with `make hooks`. Keep the ruff pin equal to uv.lock (test_tooling.py).
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: repo-guard
+        name: repo guard (credentialed data, machine paths, private tokens, secrets)
+        entry: python tests/structure/guard.py
+        language: python
+        types_or: [file, symlink]
+        stages: [pre-commit]
+      - id: repo-guard-push
+        name: repo guard over the pushed commits (blobs and commit identities)
+        entry: python tests/structure/guard.py --pre-push
+        language: python
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: ruff-check
+        name: ruff check
+        entry: ruff check --fix --force-exclude
+        language: python
+        additional_dependencies: ["ruff==0.17.7"]
+        types_or: [python, pyi, jupyter]
+        stages: [pre-commit]
+      - id: ruff-format
+        name: ruff format
+        entry: ruff format --force-exclude
+        language: python
+        additional_dependencies: ["ruff==0.17.7"]
+        types_or: [python, pyi, jupyter]
+        stages: [pre-commit]

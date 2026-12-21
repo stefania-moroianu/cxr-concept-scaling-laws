@@ -1,0 +1,13 @@
+# Copy to locations.yaml (untracked) and point each artifact ID at its folder on this machine.
+# Relative paths are relative to the file; ~ is expanded.
+
+# Hugging Face dataset stanfordmimi/cxr-concept-scaling-research-artifacts
+richards_pooled_oct30: ~/data/cxr-concept-scaling-research-artifacts/historical/richards_pooled_oct30
+richards_pooled_dec06: ~/data/cxr-concept-scaling-research-artifacts/historical/richards_pooled_dec06
+richards_extension_dec06: ~/data/cxr-concept-scaling-research-artifacts/historical/richards_extension_dec06
+richards_configs_dec06: ~/data/cxr-concept-scaling-research-artifacts/historical/richards_configs_dec06
+panel_real_reference_test: ~/data/cxr-concept-scaling-research-artifacts/historical/panel_real_reference_test
+kid_dec06: ~/data/cxr-concept-scaling-research-artifacts/historical/kid_dec06
+coverage_dec06: ~/data/cxr-concept-scaling-research-artifacts/historical/coverage_dec06
+vendi_sigmoid_dec08: ~/data/cxr-concept-scaling-research-artifacts/historical/vendi_sigmoid_dec08
+observations: ~/data/cxr-concept-scaling-research-artifacts/observations

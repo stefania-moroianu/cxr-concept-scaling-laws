@@ -1,0 +1,21 @@
+# The metrics figure (`make plot-metrics`): one concept's judge-panel AUROC, KID, coverage and
+# Vendi ratio against exposure, each from its fit on the training rungs (`make fit
+# CHECKPOINTS=train` with MODEL=richards_extension, kid_power_law, coverage_richards and
+# vendi_sigmoid). KID, coverage and Vendi are those of BioViL-T embeddings of the positive images.
+# Per-panel values name the panels in order: auroc, kid (×1e-3, as drawn), coverage, vendi.
+metrics_cardiomegaly:
+  concept: cardiomegaly
+  concept_name: Cardiomegaly
+  format: impression
+  encoder: biovilt
+  group: pos
+  title: Cardiomegaly Synthetic Image Quality Metrics
+  n_train_images: 384476
+  size_in: [9.7182, 6.6785]
+  xlim_log10: [1.0, 6.4138]
+  ylim: {auroc: [0.4, 1.0], kid: [-0.225, 4.5], coverage: [-0.02, 1.0], vendi: [-0.025, 1.25]}
+  yticks: {auroc: [0.2, 0.1], kid: [1.5, 0.75], coverage: [0.2, 0.1], vendi: [0.2, 0.1]}
+  note_corner: {auroc: upper left, kid: upper right, coverage: upper left, vendi: lower right}
+  font_pt: 13
+  large_font_pt: 15.5
+  dpi: 600

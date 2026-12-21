@@ -1,0 +1,3 @@
+# Files the guard would block by type (images, tables, PDFs, ...) that the maintainer approved.
+# One per line in sha256sum format: "<sha256>  <repo-relative path>". A changed file must be
+# listed again. Never list a cohort ID list or anything keyed by dicom_id.

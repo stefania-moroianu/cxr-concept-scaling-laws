@@ -1,0 +1,191 @@
+# Render recipes for the paper's figures, read by `chexscale plot` (`make plot`). Each names the fit
+# it is drawn from (its model and checkpoints), the formats it shows, its panels in display order
+# with their names, and its frozen sizes.
+
+figure_a:
+  model: richards_pooled
+  checkpoints: all
+  formats: [impression]
+  title: "Synthetic Diagnostic Quality (Conditioning: Report Impression)"
+  # The 9 published concepts (lung collapse is not reported): no finding first, then by
+  # decreasing prevalence in the full training set.
+  panels: &published
+    no_finding: No Finding
+    simple_pleural_effusion: Pleural effusion
+    atelectasis: Atelectasis
+    cardiomegaly: Cardiomegaly
+    edema: Edema
+    simple_pneumothorax: Pneumothorax
+    pulmonary_congestion: Pulm. congestion
+    pneumonia: Pneumonia
+    emphysema: Emphysema
+  n_train_images: 384476  # rung 0, the full real training set
+  columns: 3
+  size_in: [11.8, 9.4]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [0.25, 1.0]
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+
+# Both formats fitted on the checkpoints both reached (`make fit CHECKPOINTS=matched`).
+figure_c:
+  model: richards_pooled
+  checkpoints: matched
+  formats: [impression, keyword]
+  title: "Synthetic Diagnostic Quality – Comparison of Text Conditioning\nReport Impression vs. Keywords"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [10.56, 9.39]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [0.25, 1.0]
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+
+# The extension fitted on the training rungs (`make fit MODEL=richards_extension
+# CHECKPOINTS=train`), drawn at each held-out rung's U over that rung's checkpoints.
+extension_heldout:
+  model: richards_extension
+  checkpoints: train
+  formats: [impression]
+  title: "Extended Richards Curve Predictions for Held-Out Runs on {sizes} Training Datasets"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [11.8, 9.13]
+  xlim_log10: [0.0, 6.4138]
+  ylim: [0.25, 1.0]
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+
+# The KID, coverage and Vendi fits on the training rungs (`make fit MODEL=kid_power_law
+# CHECKPOINTS=train`, and the same for coverage_richards and vendi_sigmoid): each concept's curve
+# at every rung's U, over all its checkpoints. One figure per encoder, format and image group; each
+# metric's y range (per encoder for Vendi) is the one its December figures shared.
+allfits_kid_impression_pos: &kid
+  model: kid_power_law
+  checkpoints: train
+  formats: [impression]
+  encoder: biovilt
+  group: pos
+  title: "Synthetic KID, Positive-Conditioned (Conditioning: Report Impression)"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [11.8, 9.4]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [-0.225, 6.508]  # ×1e-3, as drawn
+  yticks: [2.0, 1.0]
+  note_corner: upper right
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+allfits_kid_impression_neg:
+  <<: *kid
+  group: neg
+  title: "Synthetic KID, Negative-Conditioned (Conditioning: Report Impression)"
+allfits_kid_keyword_pos:
+  <<: *kid
+  formats: [keyword]
+  title: "Synthetic KID, Positive-Conditioned (Conditioning: Keywords)"
+allfits_kid_keyword_neg:
+  <<: *kid
+  formats: [keyword]
+  group: neg
+  title: "Synthetic KID, Negative-Conditioned (Conditioning: Keywords)"
+allfits_coverage_impression_pos: &coverage
+  model: coverage_richards
+  checkpoints: train
+  formats: [impression]
+  encoder: biovilt
+  group: pos
+  title: "Synthetic Coverage, Positive-Conditioned (Conditioning: Report Impression)"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [11.8, 9.4]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [-0.02, 1.0]
+  yticks: [0.2, 0.1]
+  note_corner: upper left
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+allfits_coverage_impression_neg:
+  <<: *coverage
+  group: neg
+  title: "Synthetic Coverage, Negative-Conditioned (Conditioning: Report Impression)"
+allfits_coverage_keyword_pos:
+  <<: *coverage
+  formats: [keyword]
+  title: "Synthetic Coverage, Positive-Conditioned (Conditioning: Keywords)"
+allfits_coverage_keyword_neg:
+  <<: *coverage
+  formats: [keyword]
+  group: neg
+  title: "Synthetic Coverage, Negative-Conditioned (Conditioning: Keywords)"
+allfits_vendi_sigmoid_biovilt_impression_pos: &vendi_biovilt
+  model: vendi_sigmoid
+  checkpoints: train
+  formats: [impression]
+  encoder: biovilt
+  group: pos
+  title: "Synthetic Vendi Diversity (BioViL-T), Positive-Conditioned (Conditioning: Report Impression)"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [11.8, 9.4]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [0.0987, 1.7697]
+  yticks: [0.5, 0.25]
+  note_corner: upper left
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+allfits_vendi_sigmoid_biovilt_impression_neg:
+  <<: *vendi_biovilt
+  group: neg
+  title: "Synthetic Vendi Diversity (BioViL-T), Negative-Conditioned (Conditioning: Report Impression)"
+allfits_vendi_sigmoid_biovilt_keyword_pos:
+  <<: *vendi_biovilt
+  formats: [keyword]
+  title: "Synthetic Vendi Diversity (BioViL-T), Positive-Conditioned (Conditioning: Keywords)"
+allfits_vendi_sigmoid_biovilt_keyword_neg:
+  <<: *vendi_biovilt
+  formats: [keyword]
+  group: neg
+  title: "Synthetic Vendi Diversity (BioViL-T), Negative-Conditioned (Conditioning: Keywords)"
+allfits_vendi_sigmoid_chexzero_impression_pos: &vendi_chexzero
+  model: vendi_sigmoid
+  checkpoints: train
+  formats: [impression]
+  encoder: chexzero
+  group: pos
+  title: "Synthetic Vendi Diversity (CheXzero), Positive-Conditioned (Conditioning: Report Impression)"
+  panels: *published
+  n_train_images: 384476
+  columns: 3
+  size_in: [11.8, 9.4]
+  xlim_log10: [-0.15, 6.4138]
+  ylim: [0.0714, 1.2565]
+  yticks: [0.2, 0.1]
+  note_corner: upper left
+  font_pt: 12.5
+  large_font_pt: 14.5
+  dpi: 600
+allfits_vendi_sigmoid_chexzero_impression_neg:
+  <<: *vendi_chexzero
+  group: neg
+  title: "Synthetic Vendi Diversity (CheXzero), Negative-Conditioned (Conditioning: Report Impression)"
+allfits_vendi_sigmoid_chexzero_keyword_pos:
+  <<: *vendi_chexzero
+  formats: [keyword]
+  title: "Synthetic Vendi Diversity (CheXzero), Positive-Conditioned (Conditioning: Keywords)"
+allfits_vendi_sigmoid_chexzero_keyword_neg:
+  <<: *vendi_chexzero
+  formats: [keyword]
+  group: neg
+  title: "Synthetic Vendi Diversity (CheXzero), Negative-Conditioned (Conditioning: Keywords)"
