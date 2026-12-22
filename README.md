@@ -1,7 +1,7 @@
 # Concept-Level Scaling Laws For Medical Text-to-Image Generative Models
 
-[![Project page](https://img.shields.io/badge/Project-Page-1f6feb?style=for-the-badge&logo=githubpages&logoColor=white)](https://stanfordmimi.github.io/cxr-concept-scaling/)
-![arXiv: coming soon](https://img.shields.io/badge/arXiv-coming_soon-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white)
+[![Project website](https://img.shields.io/badge/-WEBSITE-1f6feb?style=for-the-badge&logo=githubpages&logoColor=white&logoSize=auto&labelColor=555)](https://stanfordmimi.github.io/cxr-concept-scaling/)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.32625-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2612.32625)
 [![Models on Hugging Face](https://huggingface.co/datasets/huggingface/badges/resolve/main/model-on-hf-md.svg)](https://huggingface.co/collections/stanfordmimi/cxr-concept-scaling-laws)
 
 The paper asks how a text-to-image model's rendering of each radiographic finding improves with
