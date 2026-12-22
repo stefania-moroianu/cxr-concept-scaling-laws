@@ -17,8 +17,8 @@ were shown.
 | level | you can | you need | compute |
 |---|---|---|---|
 | **Shallow** | refit the paper's scaling curves, try other checkpoint selections or curve models, redraw the figures | the research-artifacts dataset | a laptop CPU, minutes |
-| **Medium** | generate radiographs with the released generators and score them with the released judge panel | the model repositories as well, and approved access to MIMIC-CXR, CheXpert and SRRG for the real test images | a GPU for generation and embedding; a CPU for the rest |
-| **Deep** | rebuild the study from the raw datasets and retrain the generators | the full datasets | a GPU cluster |
+| **Medium** | generate radiographs with the released generators and score them with the released judge panel | + the model repositories and approved access to MIMIC-CXR, CheXpert and SRRG for the real test images | a GPU for generation and embedding; a CPU for the rest |
+| **Deep** | rebuild the study from the raw datasets and retrain the generators | + the full datasets | a GPU cluster |
 
 Each level starts from what the deeper levels release. The shallow level fits the released
 observations, and the medium level uses the released models. Go only as deep as your question
